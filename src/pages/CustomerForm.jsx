@@ -4,6 +4,7 @@ import { ArrowLeft, Save, AlertTriangle } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import AllergeniEditor, { validaAllergeni, salvaAllergeni, campiConsensoSalute } from '../components/AllergeniEditor'
 import ComparazioneClienti, { cercaCandidatiForti } from '../components/ComparazioneClienti'
+import AvvisiNomeCliente, { correggiMaiuscole } from '../components/AvvisiNomeCliente'
 
 // ============================================================
 // NOTA SULLO STILE DI QUESTO FILE
@@ -13,6 +14,13 @@ import ComparazioneClienti, { cercaCandidatiForti } from '../components/Comparaz
 // funzionano per uniformarle avrebbe introdotto rischio senza dare
 // niente in cambio.
 // ============================================================
+
+// NOME FACOLTATIVO (30/11/2026, migrazione 71): il nome che non si
+// conosce si lascia vuoto (regola 61) e si salva come testo vuoto; il
+// cognome resta obbligatorio. Sotto i due campi, AvvisiNomeCliente:
+// nome vuoto, tutto maiuscolo (in creazione si corregge da solo al
+// salvataggio, salvo «Lascia in maiuscolo»; in modifica si propone e
+// basta) e schede già esistenti con lo stesso nome.
 
 // RITORNO (12/11/2026): chi apre il modulo da un'altra pagina passa
 // ?ritorno=<percorso>. Oggi lo usa solo la scheda di un evento
@@ -87,6 +95,10 @@ function CustomerForm() {
   // della creazione rapida dentro le prenotazioni: una copia sola.
   var [showComparazione, setShowComparazione] = useState(false)
   var [candidati, setCandidati] = useState([])
+
+  // Tutto maiuscolo: in creazione si corregge al salvataggio (false),
+  // in modifica si lascia com'è finché l'operatore non sceglie (true).
+  var [lasciaMaiuscolo, setLasciaMaiuscolo] = useState(isEditing)
 
   // Carica la lista allergeni al mount
   useEffect(() => {
@@ -197,8 +209,10 @@ function CustomerForm() {
     e.preventDefault()
 
     // Validazione base
-    if (!formData.first_name.trim() || !formData.last_name.trim()) {
-      alert('Nome e cognome sono obbligatori.')
+    // Il cognome è obbligatorio; il nome si può lasciare vuoto
+    // (migrazione 71).
+    if (!formData.last_name.trim()) {
+      alert('Il cognome è obbligatorio. Il nome si può lasciare vuoto se non lo conosci.')
       return
     }
 
@@ -259,6 +273,8 @@ function CustomerForm() {
 
       const customerData = {
         ...formData,
+        first_name: correggiMaiuscole(formData.first_name, lasciaMaiuscolo),
+        last_name: correggiMaiuscole(formData.last_name, lasciaMaiuscolo),
         phone: formData.phone.trim() || null,
         email: formData.email.trim() || null,
         allergie_cliente: allergieLibere.trim() || null,
@@ -372,14 +388,13 @@ function CustomerForm() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
-                Nome <span className="text-red-500">*</span>
+                Nome <span className="text-gray-400 font-normal">(se non lo conosci, lascialo vuoto)</span>
               </label>
               <input
                 type="text"
                 name="first_name"
                 value={formData.first_name}
                 onChange={handleInputChange}
-                required
                 className="w-full px-4 py-3 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-wine-500 text-base"
                 placeholder="Mario"
               />
@@ -397,6 +412,15 @@ function CustomerForm() {
                 className="w-full px-4 py-3 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-wine-500 text-base"
                 placeholder="Rossi"
               />
+            </div>
+            <div className="sm:col-span-2">
+              <AvvisiNomeCliente
+                nome={formData.first_name}
+                cognome={formData.last_name}
+                lasciaMaiuscolo={lasciaMaiuscolo}
+                onLasciaMaiuscolo={setLasciaMaiuscolo}
+                escludiId={isEditing ? id : null}
+                conLink={true} />
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">

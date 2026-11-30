@@ -5,6 +5,7 @@ import LoginPage from './pages/LoginPage';
 import CustomerList from './pages/CustomerList';
 import CustomerForm from './pages/CustomerForm';
 import CustomerDetail from './pages/CustomerDetail';
+import NomiSospettiPage from './pages/NomiSospettiPage';
 import ReservationCalendar from './pages/ReservationCalendar';
 import ReservationDay from './pages/ReservationDay';
 import ReservationForm from './pages/ReservationForm';
@@ -136,6 +137,14 @@ function AppRoutes() {
         <Route path="/clienti" element={
           <ProtectedRoute feature="clienti">
             <CustomerList />
+          </ProtectedRoute>
+        } />
+        {/* Nomi sospetti — schede con nomi da sistemare (migrazione 71,
+            30/11/2026). Permesso dedicato clienti_sospetti: di base super
+            admin e direttore. Le azioni chiedono la modifica. */}
+        <Route path="/clienti/sospetti" element={
+          <ProtectedRoute feature="clienti_sospetti">
+            <NomiSospettiPage />
           </ProtectedRoute>
         } />
         <Route path="/clienti/nuovo" element={

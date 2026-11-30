@@ -640,10 +640,17 @@ function PannelloServizi(props) {
         }
 
         // 2) se non l'ho trovato, ne creo uno vero col beneficiario.
+        //    Migrazione 71 (30/11/2026, regola 61): niente nomi inventati.
+        //    Prima qui nascevano «Beneficiario» e «Gift <codice>»: il nome
+        //    che manca resta vuoto (la scheda mostra «nome da aggiungere»),
+        //    il cognome serve davvero e si chiede.
         if (!customerId) {
+          if (!benCognome) {
+            throw new Error('manca il cognome del beneficiario. Scrivilo nella gift card e riprova: il pasto non è stato salvato.')
+          }
           var nuovoCliente = await supabase.from('customers').insert([{
-            first_name: benNome || (gc.committente_nome || 'Beneficiario'),
-            last_name: benCognome || ('Gift ' + gc.codice),
+            first_name: benNome,
+            last_name: benCognome,
             phone: contatto || null,
             category: 'standard',
             is_active: true,

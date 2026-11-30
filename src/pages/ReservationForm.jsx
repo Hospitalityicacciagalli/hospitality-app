@@ -8,6 +8,7 @@ import { useAuth } from '../lib/AuthContext'
 import { caricaCopertiEventi, copertiDelTurno } from '../lib/eventiLettura'
 import ConfermaPin from '../components/ConfermaPin'
 import ComparazioneClienti, { cercaCandidatiForti } from '../components/ComparazioneClienti'
+import AvvisiNomeCliente, { correggiMaiuscole } from '../components/AvvisiNomeCliente'
 import { caricaABlocchi } from '../lib/caricaABlocchi'
 
 // Etichette dei tre gruppi del pulsante "Camere". L'ordine lo decide gia'
@@ -135,6 +136,11 @@ function ReservationForm() {
   // Testo libero allergie del cliente selezionato, per il riquadro rosso
   var [allergieLibereCliente, setAllergieLibereCliente] = useState('')
   var [quickForm, setQuickForm] = useState({ first_name: '', last_name: '', phone: '', email: '', category: 'standard', notes: '' })
+  // Migrazione 71 (30/11/2026): nome facoltativo, cognome obbligatorio.
+  // Tutto maiuscolo: in creazione si corregge al salvataggio (false),
+  // in modifica si lascia com'è finché l'operatore non sceglie (true).
+  // Avvisi e correzione: components/AvvisiNomeCliente.jsx (una copia).
+  var [quickLasciaMaiuscolo, setQuickLasciaMaiuscolo] = useState(false)
   var [quickLoading, setQuickLoading] = useState(false)
   var [quickError, setQuickError] = useState(null)
 
@@ -356,7 +362,9 @@ function ReservationForm() {
   function proponiNuovoCliente(gc, tip, ben) {
     if (!ben.nome && !ben.cognome) return
     setQuickForm({
-      first_name: ben.nome || (gc.committente_nome || ''),
+      // Il nome del beneficiario, o vuoto: mai quello di chi ha
+      // comprato il buono (migrazione 71, regola 61).
+      first_name: ben.nome || '',
       last_name: ben.cognome || '',
       phone: (gc.committente_contatto || '').trim(),
       email: '',
@@ -364,6 +372,7 @@ function ReservationForm() {
       notes: 'Beneficiario gift card ' + (tip ? tip.nome + ' ' : '') + gc.codice
     })
     setQuickError(null)
+    setQuickLasciaMaiuscolo(false)
     setGiftClienteNuovo(true)
     setShowQuickCustomer(true)
   }
@@ -794,6 +803,7 @@ function ReservationForm() {
   function openQuickCustomer() {
     setQuickMode('crea')
     setQuickCustomerId(null)
+    setQuickLasciaMaiuscolo(false)
     // Creazione "a mano": nessun ospite di Hotel in Cloud da legare.
     setHicIdInAttesa(null)
     setQuickForm({ first_name: '', last_name: '', phone: '', email: '', category: 'standard', notes: '', allergie_cliente: '' })
@@ -808,6 +818,7 @@ function ReservationForm() {
   function openEditCustomer(customer) {
     setQuickMode('modifica')
     setQuickCustomerId(customer.id)
+    setQuickLasciaMaiuscolo(true)
     setHicIdInAttesa(null)
     setQuickError(null)
     setQuickAllergeni({})
@@ -850,7 +861,7 @@ function ReservationForm() {
   function handleQuickCustomerSubmit(e) {
     e.preventDefault()
     setQuickError(null)
-    if (!quickForm.first_name.trim() || !quickForm.last_name.trim()) { setQuickError('Nome e Cognome sono obbligatori.'); return }
+    if (!quickForm.last_name.trim()) { setQuickError('Il cognome è obbligatorio. Il nome si può lasciare vuoto se non lo conosci.'); return }
 
     // Regola sul consenso sanitario: UNA copia sola, in AllergeniEditor.
     var erroreAllergeni = validaAllergeni(quickAllergeni, quickConsensoSalute)
@@ -886,8 +897,8 @@ function ReservationForm() {
     setQuickError(null)
 
     var dati = {
-      first_name: quickForm.first_name.trim(),
-      last_name: quickForm.last_name.trim(),
+      first_name: correggiMaiuscole(quickForm.first_name, quickLasciaMaiuscolo),
+      last_name: correggiMaiuscole(quickForm.last_name, quickLasciaMaiuscolo),
       phone: quickForm.phone.trim() || null,
       email: quickForm.email.trim() || null,
       category: quickForm.category,
@@ -1181,6 +1192,7 @@ function ReservationForm() {
   function apriCreazioneOspite(o) {
     setQuickMode('crea')
     setQuickCustomerId(null)
+    setQuickLasciaMaiuscolo(false)
     setHicIdInAttesa(o.hic_customer_id || null)
     setQuickForm({
       first_name: o.nome_proposto || '',
@@ -2394,10 +2406,10 @@ function ReservationForm() {
               )}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Nome *</label>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Nome <span className="text-gray-400 font-normal">(facoltativo)</span></label>
                   <input type="text" value={quickForm.first_name}
                     onChange={function(e) { var v = e.target.value; setQuickForm(function(p) { var u = Object.assign({}, p); u.first_name = v; return u }) }}
-                    required autoFocus className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-wine-500" />
+                    autoFocus className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-wine-500" />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-gray-700 mb-1">Cognome *</label>
@@ -2406,6 +2418,13 @@ function ReservationForm() {
                     required className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-wine-500" />
                 </div>
               </div>
+              <AvvisiNomeCliente
+                nome={quickForm.first_name}
+                cognome={quickForm.last_name}
+                lasciaMaiuscolo={quickLasciaMaiuscolo}
+                onLasciaMaiuscolo={setQuickLasciaMaiuscolo}
+                escludiId={quickMode === 'modifica' ? quickCustomerId : null}
+                conLink={false} />
               <div>
                 <label className="block text-xs font-medium text-gray-700 mb-1">Telefono</label>
                 <input type="tel" value={quickForm.phone} placeholder="+39..."

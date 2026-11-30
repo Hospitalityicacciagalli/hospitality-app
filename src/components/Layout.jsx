@@ -333,6 +333,16 @@ export default function Layout({ children }) {
           </NavLink>
         )}
 
+        {canView('clienti') && canView('clienti_sospetti') && (
+          <NavLink
+            to="/clienti/sospetti"
+            className={function(p) { return navClass(p.isActive); }}
+            onClick={function() { setMobileOpen(false); }}>
+            <span className="text-base">🔎</span>
+            Nomi sospetti
+          </NavLink>
+        )}
+
         {canView('sale') && (
           <NavLink
             to="/sale"
