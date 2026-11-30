@@ -100,5 +100,6 @@ Skill di riferimento: `apertura-sessione`, `letture-prima-migrazione`, `migrazio
 - Migrazioni: `supabase/migrazioni/` (nel repository dalla 60 in poi).
 - Edge Function: `supabase/functions/`; una modifica si ridistribuisce a mano da Supabase prima del commit del JSX.
 - Lavori di Claude non da committare (letture, CSV, PDF, appunti): `Claude outputs/`.
-- Modelli da copiare: `Claude outputs/Esecuzione_Migrazione_68.pdf` (foglio di esecuzione),
-  `Claude outputs/Verbale_Fusione_Clienti.pdf` (verbale di prova), `Claude outputs/Letture_Fusione_2026-11-24.sql` (letture).
+- Modelli da copiare, nelle cartelle delle skill: `.claude/skills/migrazione/esempio_Esecuzione_Migrazione_68.pdf`
+  e `genera_foglio_esempio.py` (foglio di esecuzione), `.claude/skills/chiusura-sessione/esempio_Verbale_Fusione_Clienti.pdf`
+  e `genera_verbale_esempio.py` (verbale di prova), `.claude/skills/letture-prima-migrazione/esempio_letture_fusione.sql` (letture).

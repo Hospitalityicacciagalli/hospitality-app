@@ -5,8 +5,9 @@ description: Chiudere una sessione del progetto Hospitality 2026 — verbale di 
 
 # Chiusura sessione
 
-1. **Verbale di prova** `Claude outputs/Verbale_<Argomento>.pdf`, come `Verbale_Fusione_Clienti.pdf`
-   (Python + reportlab, lanciato con `py`):
+1. **Verbale di prova** `Claude outputs/Verbale_<Argomento>.pdf`. Il modello è
+   `esempio_Verbale_Fusione_Clienti.pdf` in questa cartella; il punto di partenza per il programma
+   Python è `genera_verbale_esempio.py`, da copiare e adattare (lanciato con `py`, reportlab):
    - in testa: Data, Dispositivo, Sigla versione, Provato da; e chi deve firmare col PIN;
    - parte 0: se il commit è ancora da fare, prima il passo «Commit (GitHub Desktop)»,
      con i file elencati per nome, la migrazione compresa, e il messaggio;

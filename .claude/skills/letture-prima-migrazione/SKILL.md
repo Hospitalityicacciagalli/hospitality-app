@@ -6,7 +6,7 @@ description: Preparare il file SQL di letture (solo SELECT) da far eseguire a Fl
 # Letture prima della migrazione
 
 Claude non esegue niente sul database: prepara il file, Florestano lo esegue nel SQL Editor.
-Modello da seguire: `Claude outputs/Letture_Fusione_2026-11-24.sql`.
+Modello da seguire: `esempio_letture_fusione.sql` in questa cartella.
 
 1. **Elencare cosa serve sapere** per scrivere la migrazione: tabelle, colonne, vincoli, regole di
    accesso (`pg_policies`), trigger, corpi delle funzioni che si toccano (`pg_get_functiondef`).

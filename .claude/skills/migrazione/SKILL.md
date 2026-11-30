@@ -25,8 +25,9 @@ Prima: le letture (skill `letture-prima-migrazione`) e le decisioni di Florestan
 8. **Prova su Postgres finto quando possibile:** copiare colonne, vincoli e regole di accesso dalle
    letture; eseguire tutto, poi **una seconda volta** (deve passare a vuoto), poi i casi di rifiuto.
    Dire chiaramente cosa la prova non ha potuto coprire.
-9. **Foglio PDF da stampare** `Claude outputs/Esecuzione_Migrazione_NN.pdf`, come quello della 68
-   (Python + reportlab, lanciato con `py`):
+9. **Foglio PDF da stampare** `Claude outputs/Esecuzione_Migrazione_NN.pdf`. Il modello è
+   `esempio_Esecuzione_Migrazione_68.pdf` in questa cartella; il punto di partenza per il programma
+   Python è `genera_foglio_esempio.py`, da copiare e adattare (lanciato con `py`, reportlab):
    - in testa: Data, Ora inizio, Ora fine, Eseguita da;
    - «Prima di cominciare», con le spunte: file giusto (percorso e prima riga), Supabase sul progetto
      giusto con la pagina ricaricata, nessuno che usa la parte toccata;
