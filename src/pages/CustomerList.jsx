@@ -4,6 +4,7 @@ import { Search, Plus, Phone, Mail, AlertTriangle, ChevronRight } from 'lucide-r
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/AuthContext'
 import { caricaABlocchi } from '../lib/caricaABlocchi'
+import NomeCliente from '../components/NomeCliente'
 
 // ============================================================
 // ELENCO CLIENTI
@@ -217,7 +218,7 @@ function CustomerList() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h3 className={disattivata ? 'font-semibold text-gray-500' : 'font-semibold text-gray-900'}>
-                        {customer.last_name} {customer.first_name}
+                        <NomeCliente cliente={customer} />
                       </h3>
                       {disattivata ? (
                         <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-gray-200 text-gray-600">

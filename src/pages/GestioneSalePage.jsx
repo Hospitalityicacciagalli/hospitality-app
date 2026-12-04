@@ -1,3 +1,11 @@
+// ============================================================
+// ⚠️ PAGINA NON IN USO (decisione di Florestano del 04/12/2026, regola 62).
+// Nessun import, nessuna rotta, nessuna voce di menu: non la vede
+// nessuno, nemmeno il super_admin. Si tiene nel progetto ma NON va
+// collegata: le sale si gestiscono da GestioneVariabiliCassa.
+// Controllo a ogni apertura: `git grep -n GestioneSalePage -- src`
+// deve trovare solo questo file.
+// ============================================================
 import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
 import { Plus, Trash2, PencilLine, ChevronDown, ChevronUp, ToggleLeft, ToggleRight } from 'lucide-react'

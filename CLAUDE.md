@@ -86,6 +86,23 @@ Skill di riferimento: `apertura-sessione`, `letture-prima-migrazione`, `migrazio
 - **59** — Un file dichiarato scritto non è scritto: rileggerlo dal disco e confrontarlo.
 - **60** — Un archivio che nessuno legge più si chiude in scrittura la sera stessa.
 - **61** — Un dato che non si conosce si lascia vuoto e si mostra come mancante, mai inventato.
+- **62** — Una pagina congelata si toglie dalle verifiche solo dopo un controllo dei suoi legami:
+  tabelle che legge e su cui scrive; le tabelle solo sue si ignorano; per le tabelle condivise
+  **su cui scrive** una lettura nel database conta le righe lasciate e la data dell'ultima.
+  Se sono zero, o vecchie e di prova, la pagina esce dalle verifiche future (annotato con la data del controllo).
+
+## Pagine congelate o non in uso (regola 62) — escluse da verifiche e lavori trasversali
+- **Sale e Tavoli** — `src/pages/SalePage.jsx`, rotta `/sale`, menu solo super_admin. Congelata dalla v40
+  (troppo articolata per la sala). Tabelle solo sue: `tavoli`, `layout_sala`, `layout_base`,
+  `layout_base_tavoli`, `ostacoli_sala`, `tavoli_uniti`, `etichette_servizio`. Legge `sale`, `customers`,
+  `reservations`. Nel codice prova a scrivere su `tavoli_prenotazioni` (condivisa con ReservationDay) con id
+  di `tavoli`, ma la chiave esterna `tavolo_id` → `tavoli_sala` lo rifiuta: **letture del 04/12/2026**
+  (`Claude outputs/Letture_SalePage_2026-12-04.sql`, CSV `SalePage_S1`–`S4`): 0 righe della pagina vecchia
+  su 11 totali. Esclusa dalle verifiche dal 04/12/2026.
+- **Cassa vecchia** — `src/pages/CassaPage.jsx`, rotta `/cassa-old`, sola consultazione.
+- **Gestione sale (vecchia)** — `src/pages/GestioneSalePage.jsx`: **non in uso**, nessun import, rotta o voce
+  di menu; si tiene, non si cancella. **Controllo a ogni apertura**: `git grep -n GestioneSalePage -- src`
+  deve trovare solo il file stesso. Se qualcuno la importa, fermarsi e chiedere.
 
 ## Divieti assoluti
 - **Nessun accesso al database di produzione**: Claude scrive i file SQL, li esegue Florestano.

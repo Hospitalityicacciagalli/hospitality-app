@@ -10,6 +10,7 @@ import ConfermaPin from '../components/ConfermaPin'
 import ComparazioneClienti, { cercaCandidatiForti } from '../components/ComparazioneClienti'
 import AvvisiNomeCliente, { correggiMaiuscole } from '../components/AvvisiNomeCliente'
 import { caricaABlocchi } from '../lib/caricaABlocchi'
+import NomeCliente from '../components/NomeCliente'
 
 // Etichette dei tre gruppi del pulsante "Camere". L'ordine lo decide gia'
 // hic_ospiti_giorno in SQL (ordine_gruppo 1/2/3): qui si traduce e basta.
@@ -1827,7 +1828,7 @@ function ReservationForm() {
                     {selectedCustomer.first_name[0]}{selectedCustomer.last_name[0]}
                   </div>
                   <div>
-                    <p className="font-semibold text-gray-900">{selectedCustomer.first_name} {selectedCustomer.last_name}</p>
+                    <p className="font-semibold text-gray-900"><NomeCliente cliente={selectedCustomer} ordine="nome-cognome" /></p>
                     <p className="text-sm text-gray-500">
                       {cameraIntestatario
                         ? ('Camera ' + cameraIntestatario)
@@ -1898,7 +1899,7 @@ function ReservationForm() {
                               </div>
                               <div className="min-w-0">
                                 <p className="font-medium text-gray-900 truncate">
-                                  {cc.first_name} {cc.last_name}
+                                  <NomeCliente cliente={cc} ordine="nome-cognome" />
                                 </p>
                                 <p className="text-xs text-gray-500 truncate">
                                   {cc.camera ? ('Camera ' + cc.camera) : (cc.phone || cc.email || 'Nessun contatto')}
@@ -1984,7 +1985,7 @@ function ReservationForm() {
                           {customer.first_name[0]}{customer.last_name[0]}
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="font-medium text-gray-900">{customer.last_name} {customer.first_name}</p>
+                          <p className="font-medium text-gray-900"><NomeCliente cliente={customer} /></p>
                           <p className="text-sm text-gray-500 truncate">{customer.phone || customer.email || ''}</p>
                         </div>
                         {customer.category && customer.category !== 'standard' && (
@@ -2338,7 +2339,7 @@ function ReservationForm() {
                           {customer.first_name[0]}{customer.last_name[0]}
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="font-medium text-gray-900">{customer.last_name} {customer.first_name}</p>
+                          <p className="font-medium text-gray-900"><NomeCliente cliente={customer} /></p>
                           <p className="text-xs text-gray-500 truncate">{customer.phone || customer.email || ''}</p>
                         </div>
                         <div className="flex items-center gap-2 flex-shrink-0">

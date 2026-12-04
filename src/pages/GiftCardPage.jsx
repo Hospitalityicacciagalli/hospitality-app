@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { Plus, Search, X, Check, Gift, PencilLine, Trash2, ChevronDown, ChevronUp, AlertTriangle, Hotel, Wine, ChefHat, UtensilsCrossed, CalendarPlus, ExternalLink, Sparkles } from 'lucide-react'
+import NomeCliente from '../components/NomeCliente'
 
 // ── UTILITY ──────────────────────────────────────────────────
 function formatData(dateStr) {
@@ -1126,7 +1127,7 @@ function ModaleUtilizzo(props) {
             {prenotazioneSelezionata ? (
               <div className="flex items-center justify-between p-3 bg-green-50 border border-green-200 rounded-lg">
                 <div>
-                  <p className="text-sm font-medium text-gray-900">{prenotazioneSelezionata.customers.last_name + ' ' + prenotazioneSelezionata.customers.first_name}</p>
+                  <p className="text-sm font-medium text-gray-900"><NomeCliente cliente={prenotazioneSelezionata.customers} /></p>
                   <p className="text-xs text-gray-500">{formatData(prenotazioneSelezionata.reservation_date) + ' · ' + (mealLabels[prenotazioneSelezionata.meal_type] || prenotazioneSelezionata.meal_type)}</p>
                 </div>
                 <button onClick={function() { setPrenotazioneSelezionata(null); setPrenotazioneSearch('') }} className="text-gray-400 hover:text-red-500 p-1"><X size={16} /></button>
@@ -1145,7 +1146,7 @@ function ModaleUtilizzo(props) {
                       return (
                         <button key={p.id} onClick={function() { setPrenotazioneSelezionata(p); setPrenotazioniTrovate([]) }}
                           className="w-full text-left px-3 py-2.5 hover:bg-gray-50 border-b border-gray-100 last:border-0 text-sm">
-                          <span className="font-medium">{p.customers.last_name + ' ' + p.customers.first_name}</span>
+                          <span className="font-medium"><NomeCliente cliente={p.customers} /></span>
                           <span className="text-gray-400 ml-2 text-xs">{formatData(p.reservation_date) + ' · ' + (mealLabels[p.meal_type] || p.meal_type)}</span>
                         </button>
                       )

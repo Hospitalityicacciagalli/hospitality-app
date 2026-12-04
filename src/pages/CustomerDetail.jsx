@@ -6,6 +6,7 @@ import { useAuth } from '../lib/AuthContext'
 import AllergenBadge from '../components/AllergenBadge'
 import StoricoCliente from '../components/StoricoCliente'
 import FusioneClienti, { EliminaCliente, SchedeUnite, nomeScheda } from '../components/FusioneClienti'
+import NomeCliente from '../components/NomeCliente'
 
 // ============================================================
 // SCHEDA CLIENTE
@@ -200,7 +201,7 @@ function CustomerDetail() {
           <div className="min-w-0">
             <div className="flex items-center gap-3 flex-wrap">
               <h1 className={disattivata ? 'text-2xl font-bold text-gray-500' : 'text-2xl font-bold text-gray-900'}>
-                {customer.first_name} {customer.last_name}
+                <NomeCliente cliente={customer} ordine="nome-cognome" />
               </h1>
               <span className={'px-3 py-1 rounded-full text-sm font-medium ' + (categoryColors[customer.category] || '')}>
                 {categoryLabels[customer.category]}

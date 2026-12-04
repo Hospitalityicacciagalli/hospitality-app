@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/AuthContext'
 import ConfermaPin from './ConfermaPin'
 import StoricoCliente from './StoricoCliente'
+import { nomeCliente } from '../lib/nomiClienti'
 
 // ============================================================
 // FUSIONE ED ELIMINAZIONE DEI CLIENTI — migrazione 68 (25/11/2026)
@@ -81,10 +82,11 @@ var ETICHETTE_USI = {
   customers_non_fusioni: 'segnata come «persona diversa» da'
 }
 
+// Il nome della scheda viene dalla copia unica in nomiClienti.js (regola 31):
+// nome vuoto → «Rossi (nome da aggiungere)».
 export function nomeScheda(c) {
   if (!c) return ''
-  var s = ((c.last_name || '') + ' ' + (c.first_name || '')).trim()
-  return s || '(senza nome)'
+  return nomeCliente(c)
 }
 
 function dataBreve(iso) {

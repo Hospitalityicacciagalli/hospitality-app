@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { useAuth, defaultPermissionsForRole } from '../lib/AuthContext';
 import ConfermaPin from '../components/ConfermaPin';
+import { nomeCliente } from '../lib/nomiClienti';
 
 // ─────────────────────────────────────────────────────────────
 // CASSA (nuovo modulo, tabelle cassa2_*). Vive dentro il Layout.
@@ -807,7 +808,7 @@ export default function CassaNuovaPage(props) {
         });
         if (ultima < treMesiFa) return;
         var c = ev.customers;
-        var cliente = c ? ((c.last_name || '') + ' ' + (c.first_name || '')).trim() : '';
+        var cliente = c ? nomeCliente(c) : '';
         out.push({ id: ev.id, event_date: prima, ultima: ultima, futuro: ultima >= oggi, date: date, title: ev.titolo, cliente: cliente, meal_type: fascia, stato: ev.stato });
       });
       out.sort(function(a, b) {

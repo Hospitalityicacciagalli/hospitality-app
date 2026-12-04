@@ -4,6 +4,8 @@ import { Plus, ArrowLeft, Users, Clock, Phone, AlertTriangle, CalendarDays, Baby
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/AuthContext'
 import { severitaLabel } from '../components/AllergeniEditor'
+import NomeCliente from '../components/NomeCliente'
+import { nomeCliente } from '../lib/nomiClienti'
 // Eventi dal MODULO (migrazione 64): numeri dal conteggio unico del
 // database, schede dai servizi. Vedi src/lib/eventiLettura.js.
 import { caricaCopertiEventi, caricaServiziEventi, copertiDelTurno, righeRiservate, servizioNelTurno, titoloServizio } from '../lib/eventiLettura'
@@ -53,7 +55,7 @@ function clientiDellaPrenotazione(res, clientiTavolo) {
   return [{
     cliente_id: res.customer_id || null,
     nome: res.customers
-      ? (res.customers.last_name + ' ' + res.customers.first_name)
+      ? nomeCliente(res.customers)
       : (res.gift_card ? res.gift_card.codice : '\u2014'),
     camera: res.camera || '',
     allergeni: [],
@@ -1187,7 +1189,7 @@ function ReservationDay() {
           if (!mappa[r.prenotazione_id]) mappa[r.prenotazione_id] = []
           mappa[r.prenotazione_id].push({
             cliente_id: r.cliente_id,
-            nome: c ? (c.last_name + ' ' + c.first_name) : '\u2014',
+            nome: c ? nomeCliente(c) : '\u2014',
             camera: r.camera || '',
             allergeni: [],
             allergie_libere: c ? (c.allergie_cliente || '') : ''
@@ -1472,7 +1474,7 @@ function ReservationDay() {
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="font-semibold text-gray-900">{customer.last_name + ' ' + customer.first_name}</h3>
+                      <h3 className="font-semibold text-gray-900"><NomeCliente cliente={customer} /></h3>
                       {altriNomi.length > 0 && (
                         <span className="text-sm text-gray-500">{'+ ' + altriNomi.join(', ')}</span>
                       )}
@@ -1557,7 +1559,7 @@ function ReservationDay() {
               return (
                 <div key={res.id} className="bg-white rounded-xl border border-gray-200 p-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-sm text-gray-500 line-through">{custCan.last_name + ' ' + custCan.first_name + ' - ' + res.guests_count + ' ospiti'}</span>
+                    <span className="text-sm text-gray-500 line-through">{(res.customers ? nomeCliente(res.customers) : (custCan.last_name + ' ' + custCan.first_name)) + ' - ' + res.guests_count + ' ospiti'}</span>
                     <span className="px-2 py-0.5 rounded-full text-xs bg-red-100 text-red-800">Cancellata</span>
                   </div>
                 </div>

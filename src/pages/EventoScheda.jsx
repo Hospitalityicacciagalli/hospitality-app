@@ -4,6 +4,8 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/AuthContext'
 import ConfermaPin from '../components/ConfermaPin'
 import { registraModifiche, liberaModifiche } from '../lib/controlloVersione'
+import NomeCliente from '../components/NomeCliente'
+import { nomeCliente } from '../lib/nomiClienti'
 import {
   STATI, FASCE, oggiIso, formatData, numeroServizio,
   tipologieSimili, tipologiaUguale, normalizzaNome,
@@ -569,7 +571,7 @@ export default function EventoScheda() {
         }
         imposta('cliente', res.data)
         setCambiaCliente(false)
-        setMessaggio('Cliente "' + res.data.last_name + ' ' + res.data.first_name + '" scelto per l\'evento. Ricordati di salvare.')
+        setMessaggio('Cliente "' + nomeCliente(res.data) + '" scelto per l\'evento. Ricordati di salvare.')
       })
   }
 
@@ -1132,7 +1134,7 @@ export default function EventoScheda() {
           {form.cliente && !cambiaCliente ? (
             <div className="flex items-center justify-between gap-3 p-3 border border-gray-200 rounded-lg">
               <div className="min-w-0">
-                <div className="font-medium text-gray-900">{form.cliente.last_name} {form.cliente.first_name}</div>
+                <div className="font-medium text-gray-900"><NomeCliente cliente={form.cliente} /></div>
                 <div className="text-sm text-gray-500 truncate">{form.cliente.phone || form.cliente.email || ''}</div>
               </div>
               {!disab && (
@@ -1159,7 +1161,7 @@ export default function EventoScheda() {
                         return (
                           <button key={c.id} type="button" onClick={function() { scegliCliente(c) }}
                             className="w-full text-left px-4 py-2.5 hover:bg-gray-50 border-b border-gray-100 last:border-0">
-                            <div className="font-medium text-gray-900 text-sm">{c.last_name} {c.first_name}</div>
+                            <div className="font-medium text-gray-900 text-sm"><NomeCliente cliente={c} /></div>
                             <div className="text-xs text-gray-500 truncate">{c.phone || c.email || ''}</div>
                           </button>
                         )

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { AlertTriangle, UserPlus, Link2, X } from 'lucide-react'
+import NomeCliente from './NomeCliente'
 
 // ============================================================
 // COMPARAZIONE N A 1 — 8-bis, fase 2
@@ -179,7 +180,7 @@ export default function ComparazioneClienti(props) {
 
                   <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
                     <p className="font-semibold text-gray-900">
-                      {c.last_name} {c.first_name}
+                      <NomeCliente cliente={c} />
                     </p>
                     <span className={classiEtichetta}>
                       {c.livello === 'CERTEZZA' ? <Link2 size={12} /> : null}

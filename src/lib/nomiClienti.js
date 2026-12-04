@@ -25,6 +25,23 @@ export function nomeMancante(c) {
   return String(c.first_name || '').trim() === ''
 }
 
+// nomeCliente(c, ordine) — il nome da MOSTRARE, una copia sola per tutte
+// le pagine e le stampe (secondo commit della 71, 04/12/2026).
+//   ordine 'cognome-nome' (di base) → «Rossi Mario»
+//   ordine 'nome-cognome'           → «Mario Rossi»
+//   nome vuoto → «Rossi (nome da aggiungere)» in tutti e due gli ordini,
+//   stampe comprese (decisione di Florestano del 04/12).
+// Solo per schede clienti vere: le righe finte (gift card senza cliente)
+// si compongono a parte, altrimenti mostrerebbero la scritta a torto.
+export function nomeCliente(c, ordine) {
+  if (!c) return ''
+  var cognome = String(c.last_name || '').trim()
+  var nome = String(c.first_name || '').trim()
+  if (nome === '') return (cognome + ' ' + TESTO_NOME_MANCANTE).trim()
+  if (ordine === 'nome-cognome') return (nome + ' ' + cognome).trim()
+  return (cognome + ' ' + nome).trim()
+}
+
 export function tuttoMaiuscolo(s) {
   var t = String(s || '')
   var lettere = t.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ]/g, '')

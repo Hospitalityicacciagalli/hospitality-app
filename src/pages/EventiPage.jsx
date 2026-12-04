@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/AuthContext'
+import { nomeCliente } from '../lib/nomiClienti'
 
 // ============================================================
 // EventiPage — modulo Eventi, FASE 1 (sez. 0 v61-v67)
@@ -701,7 +702,7 @@ export default function EventiPage() {
     var r = x.r
     var st = STATI[ev.stato] || STATI.richiesta
     var scaduta = opzioneScaduta(ev)
-    var cliente = ev.customers ? (ev.customers.last_name + ' ' + ev.customers.first_name) : ''
+    var cliente = ev.customers ? nomeCliente(ev.customers) : ''
     var date = r.prima === r.ultima ? formatData(r.prima, true) : formatData(r.prima, true) + ' → ' + formatData(r.ultima, true)
     return (
       <button key={ev.id} type="button" onClick={function() { navigate('/eventi/' + ev.id) }}
