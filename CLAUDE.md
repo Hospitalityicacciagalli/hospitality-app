@@ -9,6 +9,8 @@
 - **Guida passo per passo**: un passo alla volta, con cosa devo vedere se è andato bene.
 - Ascolta le mie obiezioni sull'architettura: spesso vedo cose che il codice non dice.
 - Uno scenario operativo («siccome in reception…») non è un fatto finché non l'ho confermato io (regola 43).
+- **Sessioni brevi**: restare intorno al 50% del contesto, massimo 60%, salvo quando è indispensabile andare oltre.
+  Avvicinandosi al limite: proporre di chiudere, lasciare gli appunti in `Claude outputs`, ripartire in una sessione nuova.
 
 ## Documento di contesto
 - Sta in `Claude outputs/Contesto_Progetto_Hospitality2026.md` (cartella NON committata).
