@@ -135,9 +135,10 @@ export function defaultPermissionsForRole(role) {
 // Durata di default dell'elevazione se Impostazioni non fornisce un valore.
 var ELEVAZIONE_DEFAULT_MINUTI = 5
 
-// Canale fra le schede dell'app aperte sullo stesso dispositivo, e
-// quanto si aspetta la risposta delle altre (vedi ELEVAZIONE RIMASTA
-// APERTA dentro AuthProvider).
+// Le schede dell'app aperte sullo stesso dispositivo (vedi ELEVAZIONE
+// RIMASTA APERTA dentro AuthProvider): il lucchetto che tiene la scheda
+// alzata, il canale per avvisarsi, e quanto si aspetta prima di guardare.
+var LUCCHETTO_ELEVAZIONE = 'icg_scheda_alzata'
 var CANALE_ELEVAZIONE = 'icg_elevazione'
 var ATTESA_SCHEDE_MS = 1000
 
@@ -209,15 +210,21 @@ export function AuthProvider(props) {
   // UNA SECONDA SCHEDA NON ABBASSA LA PRIMA (decisione del 10/12/2026):
   // per il database aprire una scheda nuova e' uguale a ricaricare, e
   // l'import delle prenotazioni ne apre una da solo («Apri in Eventi»).
-  // Quindi prima si chiede alle altre schede se una e' alzata:
-  //   - se una risponde, non si chiude niente: la fascia si vede li';
-  //   - se nessuna risponde, si chiude.
-  // Quando una scheda alzata viene chiusa avvisa le altre, che rifanno
-  // lo stesso controllo.
+  // Quindi prima si guarda se un'altra scheda e' alzata:
+  //   - se c'e', non si chiude niente: la fascia si vede li';
+  //   - se non c'e', si chiude.
   //
-  // Se una scheda alzata era addormentata e non ha risposto, il suo
-  // gettone viene chiuso: al risveglio riceve «chiusa» e torna al base,
-  // invece di mostrare una fascia che non vale piu'.
+  // COME SI CAPISCE (corretto l'11/12/2026): la scheda alzata tiene un
+  // LUCCHETTO del browser (Web Locks). Le altre lo leggono senza che
+  // lei debba fare niente, e il browser lo toglie da solo quando la
+  // scheda si chiude, si ricarica o si blocca. La prima versione
+  // chiedeva «chi e' alzato?» sul canale e aspettava un secondo: una
+  // scheda lenta a rispondere veniva abbassata. Il canale resta come
+  // seconda strada per i browser senza lucchetti.
+  //
+  // Quando una scheda alzata viene chiusa avvisa le altre, che rifanno
+  // lo stesso controllo. Se un gettone viene chiuso, chi mostrasse
+  // ancora la fascia riceve «chiusa» e torna al base.
   //
   // ⚠️ Si chiama all'avvio e all'uscita di un'altra scheda, MAI da
   // onAuthStateChange: quello scatta anche al rinnovo del login e
@@ -226,6 +233,28 @@ export function AuthProvider(props) {
   var canaleRef = useRef(null)
   var rispostaRef = useRef(false)
   var attesaRef = useRef(null)
+  var rilasciaRef = useRef(null)
+
+  // Condiviso: due schede possono essere alzate insieme.
+  function prendiLucchetto() {
+    if (rilasciaRef.current || !navigator.locks) return
+    var finche = new Promise(function(ok) { rilasciaRef.current = ok })
+    navigator.locks.request(LUCCHETTO_ELEVAZIONE, { mode: 'shared' }, function() { return finche })
+      .then(function() {}, function() {})
+  }
+
+  function lasciaLucchetto() {
+    if (rilasciaRef.current) rilasciaRef.current()
+    rilasciaRef.current = null
+  }
+
+  // Promessa di true/false: c'e' una scheda che tiene il lucchetto?
+  function lucchettoPreso() {
+    if (!navigator.locks) return Promise.resolve(false)
+    return navigator.locks.query().then(function(stato) {
+      return (stato.held || []).some(function(l) { return l.name === LUCCHETTO_ELEVAZIONE })
+    }, function() { return false })
+  }
 
   function schedaAlzata() {
     return gettoneRef.current !== null && scadenzaRef.current > Date.now()
@@ -238,24 +267,26 @@ export function AuthProvider(props) {
 
   function chiudiElevazioneRimasta() {
     attesaRef.current = null
-    // Nel frattempo un'altra scheda ha risposto, o qualcuno e' entrato
-    // col PIN proprio qui: l'elevazione si vede, non si tocca.
-    if (rispostaRef.current || schedaAlzata()) return
-    supabase.rpc('chiudi_elevazioni_sessione').then(function(r) {
-      if (r.error) {
-        console.warn('Elevazione rimasta aperta non chiusa:', r.error.message)
-        return
-      }
-      if (r.data > 0) avvisaSchede('chiusa')
-    }, function() {})
+    lucchettoPreso().then(function(preso) {
+      // Un'altra scheda e' alzata, o qualcuno e' entrato col PIN proprio
+      // qui nel frattempo: l'elevazione si vede, non si tocca.
+      if (preso || rispostaRef.current || schedaAlzata()) return
+      supabase.rpc('chiudi_elevazioni_sessione').then(function(r) {
+        if (r.error) {
+          console.warn('Elevazione rimasta aperta non chiusa:', r.error.message)
+          return
+        }
+        if (r.data > 0) avvisaSchede('chiusa')
+      }, function() {})
+    })
   }
 
   function controllaElevazioneRimasta() {
     if (schedaAlzata()) return
     if (attesaRef.current) clearTimeout(attesaRef.current)
     rispostaRef.current = false
-    // Browser senza canale fra le schede: si chiude subito.
-    if (!canaleRef.current) { chiudiElevazioneRimasta(); return }
+    // L'attesa serve anche al lucchetto: ricaricando, quello della pagina
+    // di prima deve fare in tempo a sparire.
     avvisaSchede('chi_e_alzato')
     attesaRef.current = setTimeout(chiudiElevazioneRimasta, ATTESA_SCHEDE_MS)
   }
@@ -286,6 +317,7 @@ export function AuthProvider(props) {
       window.removeEventListener('pagehide', inUscita)
       if (attesaRef.current) { clearTimeout(attesaRef.current); attesaRef.current = null }
       if (canaleRef.current) { canaleRef.current.close(); canaleRef.current = null }
+      lasciaLucchetto()
     }
   }, [])
 
@@ -444,6 +476,7 @@ export function AuthProvider(props) {
       scadenza: scadenza
     }
     scadenzaRef.current = scadenza
+    prendiLucchetto()
     setElevazione(dato)
     avviaTimer(scadenza)
   }
@@ -465,6 +498,7 @@ export function AuthProvider(props) {
     var g = gettoneRef.current
     gettoneRef.current = null
     scadenzaRef.current = 0
+    lasciaLucchetto()
     if (g && chiudiNelDb !== false) {
       supabase.rpc('chiudi_elevazione', { p_gettone: g }).then(function() {}, function() {})
     }
