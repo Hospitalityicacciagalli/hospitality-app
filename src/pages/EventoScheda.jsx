@@ -1644,6 +1644,7 @@ export default function EventoScheda() {
 
       <ConfermaPin
         open={chiediPin}
+        soloFirma={true}
         title="Firma la richiesta"
         message="Scegli il tuo nome e inserisci il PIN: la richiesta si salva a tuo nome. La postazione resta com'era."
         onCancel={function() { setChiediPin(false) }}

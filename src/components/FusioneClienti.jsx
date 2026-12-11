@@ -688,6 +688,7 @@ export default function FusioneClienti(props) {
 
       <ConfermaPin
         open={firma.chiediPin}
+        soloFirma={true}
         title="Firma l'unione delle schede"
         message="Scegli il tuo nome e inserisci il PIN: l'unione si registra a tuo nome. La postazione resta com'era."
         onCancel={firma.annulla}
@@ -837,6 +838,7 @@ export function EliminaCliente(props) {
 
       <ConfermaPin
         open={firma.chiediPin}
+        soloFirma={true}
         title="Firma l'eliminazione"
         message="Scegli il tuo nome e inserisci il PIN: l'eliminazione si registra a tuo nome. La postazione resta com'era."
         onCancel={firma.annulla}
@@ -975,6 +977,7 @@ export function SchedeUnite(props) {
 
       <ConfermaPin
         open={firma.chiediPin}
+        soloFirma={true}
         title="Firma l'annullamento"
         message="Scegli il tuo nome e inserisci il PIN: l'annullamento si registra a tuo nome. La postazione resta com'era."
         onCancel={firma.annulla}

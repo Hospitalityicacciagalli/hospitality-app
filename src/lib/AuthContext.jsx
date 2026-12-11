@@ -135,6 +135,12 @@ export function defaultPermissionsForRole(role) {
 // Durata di default dell'elevazione se Impostazioni non fornisce un valore.
 var ELEVAZIONE_DEFAULT_MINUTI = 5
 
+// Canale fra le schede dell'app aperte sullo stesso dispositivo, e
+// quanto si aspetta la risposta delle altre (vedi ELEVAZIONE RIMASTA
+// APERTA dentro AuthProvider).
+var CANALE_ELEVAZIONE = 'icg_elevazione'
+var ATTESA_SCHEDE_MS = 1000
+
 export function AuthProvider(props) {
   var sessionState = useState(null)
   var session = sessionState[0]
@@ -185,11 +191,110 @@ export function AuthProvider(props) {
   // ----------------------------------------------------------
   var gettoneRef = useRef(null)
 
+  // Scadenza (ms) dell'elevazione di QUESTA scheda, 0 = non alzata. In
+  // un ref per lo stesso motivo: la legge l'ascolto del canale.
+  var scadenzaRef = useRef(0)
+
+  // ----------------------------------------------------------
+  // ELEVAZIONE RIMASTA APERTA (migrazione 76)
+  //
+  // L'elevazione vive nella memoria della pagina, il suo gettone nel
+  // database. Ricaricando la pagina la fascia «Attivo come...» sparisce,
+  // ma il gettone resterebbe aperto fino alla scadenza: la postazione
+  // sarebbe alzata senza che nessuno lo veda. Percio' all'avvio l'app
+  // chiude le elevazioni rimaste aperte di questo login su questo
+  // dispositivo (chiudi_elevazioni_sessione: mai le firme, mai gli
+  // altri dispositivi).
+  //
+  // UNA SECONDA SCHEDA NON ABBASSA LA PRIMA (decisione del 10/12/2026):
+  // per il database aprire una scheda nuova e' uguale a ricaricare, e
+  // l'import delle prenotazioni ne apre una da solo («Apri in Eventi»).
+  // Quindi prima si chiede alle altre schede se una e' alzata:
+  //   - se una risponde, non si chiude niente: la fascia si vede li';
+  //   - se nessuna risponde, si chiude.
+  // Quando una scheda alzata viene chiusa avvisa le altre, che rifanno
+  // lo stesso controllo.
+  //
+  // Se una scheda alzata era addormentata e non ha risposto, il suo
+  // gettone viene chiuso: al risveglio riceve «chiusa» e torna al base,
+  // invece di mostrare una fascia che non vale piu'.
+  //
+  // ⚠️ Si chiama all'avvio e all'uscita di un'altra scheda, MAI da
+  // onAuthStateChange: quello scatta anche al rinnovo del login e
+  // abbasserebbe la postazione da solo.
+  // ----------------------------------------------------------
+  var canaleRef = useRef(null)
+  var rispostaRef = useRef(false)
+  var attesaRef = useRef(null)
+
+  function schedaAlzata() {
+    return gettoneRef.current !== null && scadenzaRef.current > Date.now()
+  }
+
+  function avvisaSchede(tipo) {
+    if (!canaleRef.current) return
+    try { canaleRef.current.postMessage(tipo) } catch (e) { /* niente: al peggio si chiude un'elevazione in piu' */ }
+  }
+
+  function chiudiElevazioneRimasta() {
+    attesaRef.current = null
+    // Nel frattempo un'altra scheda ha risposto, o qualcuno e' entrato
+    // col PIN proprio qui: l'elevazione si vede, non si tocca.
+    if (rispostaRef.current || schedaAlzata()) return
+    supabase.rpc('chiudi_elevazioni_sessione').then(function(r) {
+      if (r.error) {
+        console.warn('Elevazione rimasta aperta non chiusa:', r.error.message)
+        return
+      }
+      if (r.data > 0) avvisaSchede('chiusa')
+    }, function() {})
+  }
+
+  function controllaElevazioneRimasta() {
+    if (schedaAlzata()) return
+    if (attesaRef.current) clearTimeout(attesaRef.current)
+    rispostaRef.current = false
+    // Browser senza canale fra le schede: si chiude subito.
+    if (!canaleRef.current) { chiudiElevazioneRimasta(); return }
+    avvisaSchede('chi_e_alzato')
+    attesaRef.current = setTimeout(chiudiElevazioneRimasta, ATTESA_SCHEDE_MS)
+  }
+
+  useEffect(function() {
+    if (typeof window.BroadcastChannel === 'function') {
+      canaleRef.current = new window.BroadcastChannel(CANALE_ELEVAZIONE)
+      canaleRef.current.onmessage = function(e) {
+        if (e.data === 'chi_e_alzato') {
+          if (schedaAlzata()) avvisaSchede('io')
+        } else if (e.data === 'io') {
+          rispostaRef.current = true
+        } else if (e.data === 'uscita') {
+          controllaElevazioneRimasta()
+        } else if (e.data === 'chiusa') {
+          if (schedaAlzata()) terminaElevazione(false)
+        }
+      }
+    }
+
+    // La scheda si chiude o si ricarica (non e' messa solo da parte).
+    function inUscita(e) {
+      if (!e.persisted && schedaAlzata()) avvisaSchede('uscita')
+    }
+    window.addEventListener('pagehide', inUscita)
+
+    return function() {
+      window.removeEventListener('pagehide', inUscita)
+      if (attesaRef.current) { clearTimeout(attesaRef.current); attesaRef.current = null }
+      if (canaleRef.current) { canaleRef.current.close(); canaleRef.current = null }
+    }
+  }, [])
+
   useEffect(function() {
     supabase.auth.getSession().then(function(result) {
       setSession(result.data.session)
       if (result.data.session) {
         loadProfile(result.data.session.user.id)
+        controllaElevazioneRimasta()
       } else {
         setLoading(false)
       }
@@ -229,7 +334,7 @@ export function AuthProvider(props) {
   // messaggio d'errore.
   //
   // Il PIN si legge solo dentro le funzioni del database
-  // (apri_elevazione, verify_pin_utente, set_pin, reset_pin), che
+  // (apri_elevazione, apri_firma, verify_pin_utente, set_pin, reset_pin), che
   // girano coi permessi del proprietario. Qui non serve, e quindi qui
   // non si chiede.
   //
@@ -338,6 +443,7 @@ export function AuthProvider(props) {
       gettone: nuovo,
       scadenza: scadenza
     }
+    scadenzaRef.current = scadenza
     setElevazione(dato)
     avviaTimer(scadenza)
   }
@@ -358,6 +464,7 @@ export function AuthProvider(props) {
     }
     var g = gettoneRef.current
     gettoneRef.current = null
+    scadenzaRef.current = 0
     if (g && chiudiNelDb !== false) {
       supabase.rpc('chiudi_elevazione', { p_gettone: g }).then(function() {}, function() {})
     }

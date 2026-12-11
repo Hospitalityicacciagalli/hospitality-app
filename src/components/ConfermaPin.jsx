@@ -55,16 +55,24 @@ export default function ConfermaPin(props) {
   //   open        (bool)        se mostrare la modale
   //   title       (string)      titolo opzionale
   //   message     (string)      testo opzionale
+  //   soloFirma   (bool)        true = il PIN firma UNA operazione e la
+  //                             postazione resta com'era. Senza: alza la
+  //                             postazione («Entra con PIN», Estendi,
+  //                             prenotazioni, variabili cassa).
   //   onCancel    (function)    chiamata su Annulla / chiusura
   //   onConfirmed (function)    chiamata con
   //                             { user_id, nome, role, permissions, gettone, scadenza }
   //                             su PIN valido per l'utente scelto.
   //
-  // Il PIN si verifica con apri_elevazione (migrazione 60), che rilascia
-  // SEMPRE un gettone. Chi apre la finestra per elevarsi lo passa ad
-  // AuthContext.attivaElevazione, che lo tiene; chi la apre solo per
-  // firmare (es. chiusura di cassa) lo ignora, e il gettone scade da
-  // solo: vale solo per questa postazione e solo per pochi minuti.
+  // Il PIN si verifica nel database, che rilascia SEMPRE un gettone
+  // valido solo per questa postazione e solo per pochi minuti:
+  //   soloFirma -> apri_firma (migrazione 75): dice CHI ha firmato e non
+  //                alza niente. Chi non ne ha bisogno (es. chiusura di
+  //                cassa) lo ignora: scade da solo.
+  //   senza     -> apri_elevazione: la pagina lo passa ad
+  //                AuthContext.attivaElevazione, che lo tiene.
+  // ⚠️ Una finestra che chiede solo una firma DEVE dire soloFirma: senza,
+  // il database considera la postazione alzata e nessuna fascia lo dice.
 
   var [utenti, setUtenti] = useState([])
   var [loadingList, setLoadingList] = useState(false)
@@ -153,7 +161,8 @@ export default function ConfermaPin(props) {
       return
     }
     setLoading(true)
-    supabase.rpc('apri_elevazione', { p_user_id: selectedUserId, p_pin: pin }).then(function(result) {
+    var funzione = props.soloFirma ? 'apri_firma' : 'apri_elevazione'
+    supabase.rpc(funzione, { p_user_id: selectedUserId, p_pin: pin }).then(function(result) {
       setLoading(false)
       if (result.error) {
         var msg = result.error.message || ''

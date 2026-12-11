@@ -1237,6 +1237,7 @@ export default function CassaNuovaPage(props) {
 
       <ConfermaPin
         open={showPinAnnulla}
+        soloFirma={true}
         title="Annullamento su giornata gia' chiusa"
         message="Questo movimento e' compreso in una chiusura gia' firmata. La chiusura non verra' riscritta: resta la fotografia, e sara' dichiarata superata. Scegli il tuo nome e inserisci il PIN per firmare l'annullamento."
         onCancel={function() { setShowPinAnnulla(false); setMovimentoDaAnnullare(null); }}
@@ -1244,6 +1245,7 @@ export default function CassaNuovaPage(props) {
 
       <ConfermaPin
         open={showPinTrasferimento}
+        soloFirma={true}
         title="Firma il trasferimento"
         message="Stai dichiarando che i contanti sono passati fisicamente da una cassa all'altra. La firma vale per entrambe le righe. Scegli il tuo nome e inserisci il PIN."
         onCancel={function() { setShowPinTrasferimento(false); setDatiTrasferimento(null); }}
@@ -1442,6 +1444,7 @@ function ChiusuraTab(props) {
 
       <ConfermaPin
         open={showPin}
+        soloFirma={true}
         title="Firma la chiusura"
         message="Scegli il tuo nome e inserisci il PIN per registrare la chiusura a tuo nome."
         onCancel={function() { setShowPin(false); }}
