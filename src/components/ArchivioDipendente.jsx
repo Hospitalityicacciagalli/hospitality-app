@@ -23,36 +23,19 @@ import { Archive, ArchiveRestore, Trash2, AlertTriangle, X } from "lucide-react"
 //     griglia restando nel database, dove nessuno li vede).
 //
 // ELIMINARE = cancellazione vera, solo per le schede inserite per errore.
-//   - Bloccata se la scheda ha una STORIA: turni, assenze, pagamenti,
-//     ferie godute, ore di campagna, mesi di stipendio con dati veri.
-//   - Si cancellano insieme le IMPOSTAZIONI vuote: profilo paghe, righe
-//     di stipendio e tariffa, obiettivo giornate, disponibilita', reparti
-//     aggiuntivi, mesi di stipendio creati in automatico senza dati.
-//   - Prima si prova a cancellare la sola scheda: se il database ha le
-//     cancellazioni a cascata basta quello; se risponde "ci sono righe
-//     collegate" (23503) si tolgono le impostazioni e si riprova.
-//   - Ogni scrittura chiede indietro le righe toccate: zero righe senza
-//     errore = il database ha rifiutato in silenzio (permessi), e lo si dice.
+// Dal 13/12/2026 (migrazione 77) decide il DATABASE, non la pagina:
+//   - dipendente_esame(uuid) risponde con righe (posto, genere, testo):
+//     «storia» blocca, «pulizia» si cancella insieme alla scheda. La
+//     pagina mostra i testi cosi' come arrivano, senza contare niente.
+//     Chi non ha Stipendi riceve frasi senza numeri ne' mesi.
+//   - Si cancella la sola scheda: il resto lo toglie la cascata.
+//   - Il controllo sulla tabella (staff_members_prima_di_eliminare)
+//     rifiuta comunque con «Non eliminato: …» (codice P0001), anche se
+//     qualcosa e' cambiato fra l'esame e il clic.
+//   - Zero righe cancellate senza errore = il database ha rifiutato in
+//     silenzio: si dice «Non eliminato: manca il permesso…».
 
-var STORIA = [
-  { tabella: "staff_shifts",         uno: "turno",                                     molti: "turni" },
-  { tabella: "staff_leaves",         uno: "assenza o richiesta di ferie",              molti: "assenze o richieste di ferie" },
-  { tabella: "stip_movimenti",       uno: "pagamento (bonifico, contanti o anticipo)", molti: "pagamenti (bonifici, contanti o anticipi)" },
-  { tabella: "stip_ferie_movimenti", uno: "registrazione di ferie godute",             molti: "registrazioni di ferie godute" },
-  { tabella: "stip_ore_campagna",    uno: "giornata di ore in campagna",               molti: "giornate di ore in campagna" }
-];
-
-var IMPOSTAZIONI = [
-  { tabella: "stip_profili",             uno: "profilo paghe",                   molti: "profili paghe" },
-  { tabella: "stip_stipendi_storico",    uno: "riga di stipendio mensile",       molti: "righe di stipendio mensile" },
-  { tabella: "stip_tariffe_storico",     uno: "tariffa oraria",                  molti: "tariffe orarie" },
-  { tabella: "stip_giornate_target",     uno: "obiettivo di giornate annue",     molti: "obiettivi di giornate annue" },
-  { tabella: "staff_availability",       uno: "disponibilita' settimanale",      molti: "disponibilita' settimanali" },
-  { tabella: "staff_member_departments", uno: "reparto aggiuntivo",              molti: "reparti aggiuntivi" }
-];
-
-var MESI = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio",
-  "agosto", "settembre", "ottobre", "novembre", "dicembre"];
+var MANCA_PERMESSO = "Non eliminato: manca il permesso o il PIN è scaduto.";
 
 function oggiIso() {
   var d = new Date();
@@ -66,36 +49,6 @@ function formatIt(iso) {
   var p = String(iso).slice(0, 10).split("-");
   if (p.length !== 3) return String(iso);
   return p[2] + "/" + p[1] + "/" + p[0];
-}
-
-function numNonZero(v) {
-  if (v === null || v === undefined || v === "") return false;
-  var n = parseFloat(String(v).replace(",", "."));
-  return !isNaN(n) && n !== 0;
-}
-
-function testoVuoto(v) {
-  return v === null || v === undefined || String(v).trim() === "";
-}
-
-// Un mese di stipendio ha dati VERI se c'e' qualcosa che una persona ha
-// scritto o caricato. Il solo conteggio_euro non conta: per i "resort"
-// lo scrive in automatico StipendiMesePage aprendo la pagina.
-function meseConDati(r) {
-  return !testoVuoto(r.busta_prova)
-    || !testoVuoto(r.busta_definitiva)
-    || numNonZero(r.ore)
-    || numNonZero(r.extra)
-    || numNonZero(r.tfr)
-    || numNonZero(r.riporto_precedente)
-    || numNonZero(r.giornate_busta)
-    || !testoVuoto(r.note)
-    || !testoVuoto(r.extra_note)
-    || !testoVuoto(r.istruzioni_consulente);
-}
-
-function frase(n, voce) {
-  return n + " " + (n === 1 ? voce.uno : voce.molti);
 }
 
 // attivo     = is_active vero
@@ -176,80 +129,40 @@ export default function ArchivioDipendente(props) {
   }
 
   // ── ELIMINA ─────────────────────────────────────────────────
-  function conta(tabella) {
-    return supabase
-      .from(tabella)
-      .select("staff_id", { count: "exact", head: true })
-      .eq("staff_id", member.id);
+  // Un rifiuto del database (P0001) si mostra cosi' com'e': il testo
+  // comincia gia' con «Non eliminato: …».
+  function testoRifiuto(err) {
+    if (err && err.code === "P0001" && err.message) return err.message;
+    return null;
   }
 
   function esaminaEliminazione() {
-    var tutte = STORIA.concat(IMPOSTAZIONI);
-    var richieste = tutte.map(function(v) { return conta(v.tabella); });
-    richieste.push(
-      supabase
-        .from("stip_mesi")
-        .select("anno, mese, ore, extra, tfr, riporto_precedente, busta_prova, busta_definitiva, giornate_busta, note, extra_note, istruzioni_consulente")
-        .eq("staff_id", member.id)
-        .order("anno")
-        .order("mese")
-    );
-
-    Promise.all(richieste).then(function(risultati) {
-      var storia = [];
-      var pulizia = [];
-      for (var i = 0; i < tutte.length; i++) {
-        var r = risultati[i];
-        if (r.error) {
-          setErrore("Non sono riuscito a controllare cosa c'e' collegato (" + tutte[i].tabella + "): " + r.error.message + ". Per sicurezza non elimino niente.");
+    supabase
+      .rpc("dipendente_esame", { p_staff_id: member.id })
+      .then(function(res) {
+        if (res.error) {
+          var rifiuto = testoRifiuto(res.error);
+          setErrore(rifiuto
+            ? rifiuto
+            : "Non sono riuscito a chiedere al database cosa c'è collegato: " + res.error.message + ". Per sicurezza non elimino niente.");
           setCaricamento(false);
           return;
         }
-        var n = r.count || 0;
-        if (n === 0) continue;
-        if (i < STORIA.length) storia.push(frase(n, tutte[i]));
-        else pulizia.push(frase(n, tutte[i]));
-      }
-
-      var rm = risultati[tutte.length];
-      if (rm.error) {
-        setErrore("Non sono riuscito a controllare i mesi di stipendio: " + rm.error.message + ". Per sicurezza non elimino niente.");
+        var righe = (res.data || []).slice().sort(function(a, b) { return a.posto - b.posto; });
+        var storia = [];
+        var pulizia = [];
+        righe.forEach(function(r) {
+          if (r.genere === "storia") storia.push(r.testo);
+          else if (r.genere === "pulizia") pulizia.push(r.testo);
+        });
+        setEsame({ storia: storia, pulizia: pulizia });
         setCaricamento(false);
-        return;
-      }
-      var conDati = [];
-      var vuoti = 0;
-      (rm.data || []).forEach(function(m) {
-        if (meseConDati(m)) conDati.push(MESI[m.mese - 1] + " " + m.anno);
-        else vuoti++;
       });
-      if (conDati.length > 0) {
-        storia.push("dati di stipendio in " + conDati.join(", ") + " (busta, ore, extra, TFR, riporto o note)");
-      }
-      if (vuoti > 0) {
-        pulizia.push(vuoti === 1
-          ? "1 mese di stipendio senza dati, creato in automatico"
-          : vuoti + " mesi di stipendio senza dati, creati in automatico");
-      }
-
-      setEsame({ storia: storia, pulizia: pulizia });
-      setCaricamento(false);
-    });
   }
 
   function eseguiEliminazione() {
     setLavoro(true);
     setErrore(null);
-    cancellaScheda(function(esito) {
-      if (esito === "fatto") { props.onDone("eliminato"); return; }
-      if (esito === "collegate") { pulisciPoiCancella(); return; }
-      setLavoro(false);
-      setErrore(esito);
-    });
-  }
-
-  // Risponde "fatto", "collegate" oppure il testo dell'errore.
-  function cancellaScheda(fine) {
     supabase
       .from("staff_members")
       .delete()
@@ -257,41 +170,15 @@ export default function ArchivioDipendente(props) {
       .select("id")
       .then(function(res) {
         if (res.error) {
-          if (res.error.code === "23503") { fine("collegate"); return; }
-          fine("Errore: " + res.error.message);
+          setLavoro(false);
+          var rifiuto = testoRifiuto(res.error);
+          setErrore(rifiuto ? rifiuto : "Non eliminato: " + res.error.message);
           return;
         }
-        if (res.data && res.data.length === 1) { fine("fatto"); return; }
-        fine("Il database non ha eliminato la scheda: probabilmente il tuo utente non ha il permesso di eliminare.");
+        if (res.data && res.data.length === 1) { props.onDone("eliminato"); return; }
+        setLavoro(false);
+        setErrore(MANCA_PERMESSO);
       });
-  }
-
-  function pulisciPoiCancella() {
-    var tabelle = ["stip_mesi"].concat(IMPOSTAZIONI.map(function(v) { return v.tabella; }));
-    var i = 0;
-    function passo() {
-      if (i >= tabelle.length) {
-        cancellaScheda(function(esito) {
-          if (esito === "fatto") { props.onDone("eliminato"); return; }
-          setLavoro(false);
-          setErrore("Ho tolto le impostazioni collegate, ma la scheda non si e' cancellata. "
-            + (esito === "collegate" ? "Il database dice che c'e' ancora qualcosa collegato." : esito)
-            + " Manda questo messaggio a chi segue il programma.");
-        });
-        return;
-      }
-      var t = tabelle[i];
-      i++;
-      supabase.from(t).delete().eq("staff_id", member.id).then(function(res) {
-        if (res.error) {
-          setLavoro(false);
-          setErrore("Errore togliendo i dati di " + t + ": " + res.error.message + ". La scheda NON e' stata eliminata.");
-          return;
-        }
-        passo();
-      });
-    }
-    passo();
   }
 
   // ── PRESENTAZIONE ───────────────────────────────────────────
@@ -449,7 +336,7 @@ export default function ArchivioDipendente(props) {
         <div className="flex gap-3 p-5 border-t border-gray-100 flex-wrap">
           <button onClick={props.onClose} disabled={lavoro}
             className="flex-1 border border-gray-200 text-gray-600 py-2.5 rounded-lg hover:bg-gray-50 font-medium disabled:opacity-50">
-            {eliminaBloccata || (azione === "archivia" && archiviaBloccata) ? "Chiudi" : "Annulla"}
+            {eliminaBloccata || (azione === "archivia" && archiviaBloccata) || (azione === "elimina" && !esame && !caricamento) ? "Chiudi" : "Annulla"}
           </button>
 
           {azione === "archivia" && !caricamento && !archiviaBloccata && !errore && (
