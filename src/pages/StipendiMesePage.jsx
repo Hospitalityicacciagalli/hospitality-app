@@ -1,6 +1,7 @@
 import { useState, useEffect, Fragment } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
+import { caricaPeriodi, copertoTra } from '../lib/contratti';
 import { ChevronLeft, ChevronRight, ChevronDown, Plus, Trash2, X, Banknote, Coins, Calendar, RefreshCw, AlertCircle, ArrowDown, ArrowUp, Save, Search } from 'lucide-react';
 
 // ============================================================
@@ -123,7 +124,11 @@ export default function StipendiMesePage() {
       .eq('anno', meseScorsoAa)
       .eq('mese', meseScorsoMm);
 
-    Promise.all([pMembers, pStip, pTar, pRighe, pMov, pRigheScorse, pMovScorso]).then(function(results) {
+    // 7. Periodi dei contratti (migrazione 79): decidono chi lavora nel mese
+    var pPeriodi = caricaPeriodi(null);
+
+    Promise.all([pMembers, pStip, pTar, pRighe, pMov, pRigheScorse, pMovScorso, pPeriodi]).then(function(results) {
+      var periodi = results[7];
       // Quali dipendenti hanno gia' dati salvati su questo mese?
       // (busta, conteggio, extra, tfr, ore o movimenti) -> non vanno mai nascosti.
       var righeMeseData = results[3].data || [];
@@ -148,7 +153,7 @@ export default function StipendiMesePage() {
       // entra chi era assunto in quel mese. In piu' mostro chi ha gia' dati salvati.
       var membersData = (results[0].data || []).filter(function(p) {
         if (!p.staff) return false;
-        return (p.attivo && lavoraNelMese(p.staff)) || hasDati[p.staff_id];
+        return (p.attivo && lavoraNelMese(p.staff, periodi)) || hasDati[p.staff_id];
       });
 
       // Ordina per settore poi cognome
@@ -218,22 +223,11 @@ export default function StipendiMesePage() {
     });
   }
 
-  // Un dipendente "lavora nel mese" se il suo contratto copre il mese selezionato:
-  // assunto entro la fine del mese e non cessato prima dell'inizio del mese.
-  function lavoraNelMese(staff) {
-    if (!staff) return false;
+  // Un dipendente "lavora nel mese" se un suo contratto copre il mese
+  // selezionato. Il calcolo e' uno solo per tutte le pagine: src/lib/contratti.js.
+  function lavoraNelMese(staff, periodi) {
     var mm = String(mese).padStart(2, '0');
-    var primo = anno + '-' + mm + '-01';
-    var ultimo = anno + '-' + mm + '-31';
-    var assunto = staff.hire_date ? String(staff.hire_date).slice(0, 10) : null;
-    var cessato = staff.contract_end_date ? String(staff.contract_end_date).slice(0, 10) : null;
-    if (assunto && assunto > ultimo) return false;   // assunto dopo il mese
-    if (cessato && cessato < primo) return false;    // cessato prima del mese
-    // Archiviato (30/10/2026): non attivo e senza nessuna data di fine.
-    // Non ha un contratto da cui dedurre i mesi: non viene piu' proposto.
-    // Dove ha gia' dati salvati resta visibile grazie a hasDati.
-    if (staff.is_active === false && !cessato) return false;
-    return true;
+    return copertoTra(staff, periodi, anno + '-' + mm + '-01', anno + '-' + mm + '-31');
   }
 
   // Calcola conteggio_euro suggerito (resort: stipendio vigente; campagna: ore x tariffa)

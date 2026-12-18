@@ -1,5 +1,6 @@
 import { useState, useEffect, Fragment } from 'react';
 import { supabase } from '../lib/supabase';
+import { caricaPeriodi, copertoTra, haContratti } from '../lib/contratti';
 import {
   ChevronLeft, ChevronRight, ChevronDown, CalendarDays,
   AlertTriangle, Download, X, Search, RefreshCw
@@ -78,6 +79,7 @@ export default function StipendiGiornatePage() {
   var [profili, setProfili] = useState([]);
   var [mesiRighe, setMesiRighe] = useState([]);
   var [targetOverride, setTargetOverride] = useState({});
+  var [periodi, setPeriodi] = useState({});   // staff_id -> periodi dei contratti (migrazione 79)
 
   var [includiProva, setIncludiProva] = useState(false);
   var [filtroNome, setFiltroNome] = useState('');
@@ -110,7 +112,10 @@ export default function StipendiGiornatePage() {
       .select('staff_id, target')
       .eq('anno', anno);
 
-    Promise.all([pProfili, pMesi, pTarget]).then(function (res) {
+    var pPeriodi = caricaPeriodi(null);
+
+    Promise.all([pProfili, pMesi, pTarget, pPeriodi]).then(function (res) {
+      setPeriodi(res[3]);
       setProfili(res[0].data || []);
       setMesiRighe(res[1].data || []);
 
@@ -160,22 +165,21 @@ export default function StipendiGiornatePage() {
   }
 
   // Il dipendente era sotto contratto in quel mese dell'anno selezionato?
+  // Il calcolo e' uno solo per tutte le pagine: src/lib/contratti.js.
   function sottoContratto(staff, mese) {
-    if (!staff) return false;
     var mm = String(mese).padStart(2, '0');
-    var primo = anno + '-' + mm + '-01';
-    var ultimo = anno + '-' + mm + '-31';
-    var assunto = isoSlice(staff.hire_date);
-    var cessato = isoSlice(staff.contract_end_date);
-    if (assunto && assunto > ultimo) return false;
-    if (cessato && cessato < primo) return false;
-    // Archiviato (30/10/2026): stessa regola di lavoraNelMese in StipendiMesePage.
-    if (staff.is_active === false && !cessato) return false;
-    return true;
+    return copertoTra(staff, periodi, anno + '-' + mm + '-01', anno + '-' + mm + '-31');
   }
 
   // Ultimo mese dell'anno in cui il contratto e' ancora vivo (1..12).
   function ultimoMeseUtile(staff) {
+    // Con le righe di contratto: l'ultimo mese coperto da una riga.
+    if (haContratti(staff, periodi)) {
+      for (var m = 12; m >= 1; m--) {
+        if (sottoContratto(staff, m)) return m;
+      }
+      return 0;
+    }
     var cessato = isoSlice(staff ? staff.contract_end_date : null);
     if (!cessato) return 12;
     if (cessato < anno + '-01-01') return 0;

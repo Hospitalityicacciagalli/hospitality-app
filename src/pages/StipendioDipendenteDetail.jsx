@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
+import { caricaPeriodi, primoAnnoContratto } from '../lib/contratti';
 import { ArrowLeft, Save, Tractor, Hotel, Calendar, Euro, Clock, Plus, Trash2, Sun, TrendingUp, AlertTriangle } from 'lucide-react';
 
 // Formatta un importo come "1.234,56"
@@ -79,6 +80,7 @@ export default function StipendioDipendenteDetail() {
   var [annoFerie, setAnnoFerie] = useState(new Date().getFullYear());
   var [situazioneFerie, setSituazioneFerie] = useState(null);
   var [ferieMovimenti, setFerieMovimenti] = useState([]);
+  var [periodi, setPeriodi] = useState({});   // periodi dei contratti (migrazione 79)
   var [newFerieData, setNewFerieData] = useState(todayIso());
   var [newFerieGiorni, setNewFerieGiorni] = useState('1');
   var [newFerieNote, setNewFerieNote] = useState('');
@@ -90,6 +92,12 @@ export default function StipendioDipendenteDetail() {
   useEffect(function() {
     loadFerie();
   }, [annoFerie, staffId]);
+
+  // I periodi dei contratti: la lista degli anni Ferie parte dal primo
+  // contratto, non dall'inizio di quello in corso (rinnovi annuali).
+  useEffect(function() {
+    caricaPeriodi([staffId]).then(setPeriodi);
+  }, [staffId]);
 
   function loadAll() {
     setLoading(true);
@@ -369,10 +377,10 @@ export default function StipendioDipendenteDetail() {
     );
   }
 
-  // Anni disponibili per la selezione ferie (da assunzione a oggi)
+  // Anni disponibili per la selezione ferie (dal primo contratto a oggi)
   var anniFerie = [];
   var annoCorrente = new Date().getFullYear();
-  var primoAnno = member.hire_date ? parseInt(member.hire_date.substring(0, 4), 10) : annoCorrente;
+  var primoAnno = primoAnnoContratto(member, periodi) || annoCorrente;
   for (var y = annoCorrente + 1; y >= primoAnno; y--) anniFerie.push(y);
 
   return (

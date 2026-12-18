@@ -3,6 +3,8 @@ import { supabase } from "../lib/supabase";
 import { useAuth } from "../lib/AuthContext";
 // Coperti degli eventi dal conteggio unico del database (migrazione 64).
 import { caricaCopertiEventi } from "../lib/eventiLettura";
+// Calcolo unico «sotto contratto» (migrazione 79).
+import { caricaPeriodi, copertoTra, haContratti } from "../lib/contratti";
 import {
   Calendar, ChevronLeft, ChevronRight, Plus, X, Clock,
   Users, Coffee, Moon, Trash2, BedDouble, Pencil, Copy, AlertTriangle
@@ -61,6 +63,12 @@ export default function ShiftsPage() {
   var [leaves, setLeaves] = useState([]);
   var [covers, setCovers] = useState({}); // { "iso": { lunch: n, dinner: n } }
   var [loading, setLoading] = useState(true);
+  // staff_id -> periodi dei contratti (migrazione 79): solo le date.
+  var [periodi, setPeriodi] = useState({});
+
+  useEffect(function() {
+    caricaPeriodi(null).then(setPeriodi);
+  }, []);
 
   // Pop-up giorno (riepilogo + assegna)
   var [dayPanel, setDayPanel] = useState(null); // iso del giorno aperto, o null
@@ -124,19 +132,15 @@ export default function ShiftsPage() {
   // ⚠️ Serve contract_end_date valorizzata: chi e' stato disattivato a mano
   // senza una data di fine non ricompare mai, esattamente come prima.
   //
-  // E' la stessa regola contratto degli Stipendi (lavoraNelMese in
-  // StipendiMesePage, sottoContratto in StipendiGiornatePage), applicata
-  // alla settimana invece che al mese.
+  // E' la stessa regola contratto degli Stipendi (copertoTra in
+  // src/lib/contratti.js, un calcolo solo), applicata alla settimana.
   function inForzaNellaSettimana(s, ws) {
     if (!s) return false;
+    // Scheda attiva: sempre dentro (a gennaio, prima delle UniLav nuove,
+    // nessuno sparisce). Altrimenti decide il contratto, col calcolo unico
+    // di src/lib/contratti.js (righe di contratto o date della scheda).
     if (s.is_active !== false) return true;
-    var fine = s.contract_end_date ? String(s.contract_end_date).slice(0, 10) : null;
-    if (!fine) return false;
-    var inizio = s.hire_date ? String(s.hire_date).slice(0, 10) : null;
-    var weekEnd = addDays(ws, 6);
-    if (inizio && inizio > weekEnd) return false;
-    if (fine < ws) return false;
-    return true;
+    return copertoTra(s, periodi, ws, addDays(ws, 6));
   }
 
   function ordinaStaff(lista) {
@@ -309,6 +313,13 @@ export default function ShiftsPage() {
     var problemi = [];
     if (isOnLeave(staffId, iso)) problemi.push("in ferie");
     if (isRest(staffId, iso)) problemi.push("segnato riposo");
+    // Giorno non coperto da nessun contratto (scaduto e non ancora
+    // rinnovato, o prima dell'inizio): si avvisa, mai si blocca.
+    // Le schede senza nessuna riga di contratto (extra senza date) no.
+    var membro = staff.find(function(x) { return x.id === staffId; });
+    if (haContratti(membro, periodi) && !copertoTra(membro, periodi, iso, iso)) {
+      problemi.push("nessun contratto copre il " + formatDayLabel(iso));
+    }
 
     var a = timeToHours(start);
     var b = endHours(end);
