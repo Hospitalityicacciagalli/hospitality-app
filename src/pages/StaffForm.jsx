@@ -101,6 +101,8 @@ function parseUnilav(fullText) {
 
   var common = {
     tipo_comunicazione: isCessazione ? "cessazione" : "assunzione",
+    // Come nella pagina Cessazione; se non c'e' resta vuoto (regola 61).
+    protocollo:         grab(text, /Numero Protocollo\s+(\S+)/i),
     fiscal_code:        cfMatch ? cfMatch[0] : "",
     last_name:          toTitleCase(grab(workerText, /Cognome\s+(.+?)\s+Nome\s/i)),
     first_name:         toTitleCase(grab(workerText, /\sNome\s+(.+?)\s+(?:Sesso|Cittadinanza|Data di nascita)/i)),
@@ -128,10 +130,53 @@ function parseUnilav(fullText) {
   return common;
 }
 
+// Il giorno prima di una data ISO (trasformazione: il contratto vecchio
+// finisce il giorno prima che cominci il nuovo).
+function giornoPrima(iso) {
+  var d = new Date(iso + "T12:00:00");
+  d.setDate(d.getDate() - 1);
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+
+function numeroIt(v, decimali) {
+  var n = Number(v);
+  if (isNaN(n)) return String(v);
+  return n.toLocaleString("it-IT", { minimumFractionDigits: decimali, maximumFractionDigits: decimali });
+}
+
+// I dati veri di una scheda Alias (migrazione 78), nell'ordine del modulo.
+var CAMPI_VERI = [
+  { k: "first_name",  label: "Nome" },
+  { k: "last_name",   label: "Cognome" },
+  { k: "fiscal_code", label: "Codice fiscale" },
+  { k: "birth_date",  label: "Data di nascita", data: true },
+  { k: "birth_place", label: "Luogo di nascita" },
+  { k: "address",     label: "Indirizzo" },
+  { k: "city",        label: "Città" },
+  { k: "email",       label: "Email" }
+];
+
 export default function StaffForm() {
   var navigate = useNavigate();
   var params = useParams();
-  var { canEdit } = useAuth();
+  var { canEdit, isSuperAdminReale } = useAuth();
+
+  // Alias (78) e contratti (79): solo il super admin col suo login. Serve
+  // solo a MOSTRARE: la protezione e' nel database.
+  var superAdmin = isSuperAdminReale();
+  var [riservati, setRiservati] = useState(null);
+  var [riservatiCaricati, setRiservatiCaricati] = useState(false);
+  var [veri, setVeri] = useState(null);             // copia modificabile dei dati veri
+  var [unilavVeri, setUnilavVeri] = useState(null); // dati veri letti dalla UniLav su una scheda Alias
+  var [aliasNuovo, setAliasNuovo] = useState({ nome: "", cognome: "" });
+  var [contratti, setContratti] = useState(null);   // super admin: le righe, la piu' recente prima
+  var [haPeriodi, setHaPeriodi] = useState(false);  // per tutti: la scheda ha righe di contratto?
+  var [contrattoIniziale, setContrattoIniziale] = useState(null);
+  var [paga, setPaga] = useState(null);             // { tipo, valore, dal } o { tipo: null }
+  var [ferieResidue, setFerieResidue] = useState(null);
+  var [ferieRiporto, setFerieRiporto] = useState("");
+  var [pagaScelta, setPagaScelta] = useState("replico");
+  var [pagaNuova, setPagaNuova] = useState("");
 
   var isEdit = !!params.id;
 
@@ -193,30 +238,139 @@ export default function StaffForm() {
     loadConfigOptions();
     loadDepartments();
     if (isEdit) loadStaffMember();
-    if (!isEdit) caricaTuttoStaff();
+    if (isEdit) loadHaPeriodi();
   }, []);
+
+  // Lo staff per i doppioni si legge quando si sa se l'utente e' il super
+  // admin: lui confronta anche i nomi veri delle schede Alias.
+  useEffect(function() {
+    if (!isEdit) caricaTuttoStaff();
+  }, [superAdmin]);
+
+  useEffect(function() {
+    if (!isEdit) { setContratti([]); return; }
+    if (!superAdmin) { setRiservatiCaricati(true); return; }
+    loadRiservati();
+    loadContratti();
+    loadPaga();
+  }, [superAdmin]);
 
   useEffect(function() {
     if (!unilavDaApplicare || unilavApplicata) return;
-    if (!recordCaricato || !configCaricata) return;
+    if (!recordCaricato || !configCaricata || !riservatiCaricati) return;
     applyParsedData(unilavDaApplicare);
     // Una UniLav di assunzione dice che lavora: se era archiviata torna attiva.
     handleChange("is_active", true);
     setUnilavInfo(unilavDaApplicare);
     setUnilavApplicata(true);
     controllaCfAltrui(unilavDaApplicare.fiscal_code);
-  }, [recordCaricato, configCaricata]);
+  }, [recordCaricato, configCaricata, riservatiCaricati]);
+
+  // Per tutti: la scheda ha righe di contratto? (i soli periodi, migrazione 79)
+  function loadHaPeriodi() {
+    supabase
+      .rpc("staff_contratti_periodi", { p_staff_ids: [params.id] })
+      .then(function(result) {
+        if (!result.error) setHaPeriodi((result.data || []).length > 0);
+      });
+  }
+
+  function loadRiservati() {
+    supabase
+      .from("staff_dati_riservati")
+      .select("*")
+      .eq("staff_id", params.id)
+      .maybeSingle()
+      .then(function(result) {
+        var r = result.error ? null : (result.data || null);
+        setRiservati(r);
+        if (r) {
+          var copia = {};
+          CAMPI_VERI.forEach(function(c) { copia[c.k] = r[c.k] || ""; });
+          setVeri(copia);
+        }
+        setRiservatiCaricati(true);
+      });
+  }
+
+  function loadContratti() {
+    supabase
+      .from("staff_contratti")
+      .select("*")
+      .eq("staff_id", params.id)
+      .order("inizio", { ascending: false, nullsFirst: false })
+      .then(function(result) {
+        var righe = result.error ? [] : (result.data || []);
+        setContratti(righe);
+        // Le ferie da godere alla fine dell'ultimo contratto, per il riporto.
+        var ultimo = righe[0];
+        var anno = ultimo && ultimo.fine ? parseInt(ultimo.fine.slice(0, 4), 10) : new Date().getFullYear();
+        supabase
+          .rpc("stip_ferie_situazione", { p_staff_id: params.id, p_anno: anno })
+          .then(function(res) {
+            var r = !res.error && res.data && res.data[0] ? res.data[0] : null;
+            setFerieResidue(r ? { anno: anno, residuo: r.residuo } : null);
+          });
+      });
+  }
+
+  // La paga in vigore (ultimo accordo): resta negli Stipendi, qui si legge
+  // solo per proporre «replico le condizioni?».
+  function loadPaga() {
+    supabase
+      .from("stip_profili")
+      .select("tipo")
+      .eq("staff_id", params.id)
+      .then(function(result) {
+        var prof = !result.error && result.data && result.data[0] ? result.data[0] : null;
+        if (!prof || (prof.tipo !== "resort" && prof.tipo !== "campagna")) { setPaga({ tipo: null }); return; }
+        var tabella = prof.tipo === "resort" ? "stip_stipendi_storico" : "stip_tariffe_storico";
+        supabase
+          .from(tabella)
+          .select("*")
+          .eq("staff_id", params.id)
+          .order("valido_dal", { ascending: false })
+          .limit(1)
+          .then(function(res) {
+            var s = !res.error && res.data && res.data[0] ? res.data[0] : null;
+            setPaga({
+              tipo: prof.tipo,
+              valore: s ? (prof.tipo === "resort" ? s.importo_mensile : s.tariffa_oraria) : null,
+              dal: s ? s.valido_dal : null
+            });
+          });
+      });
+  }
 
   function caricaTuttoStaff() {
-    return supabase
+    var pStaff = supabase
       .from("staff_members")
       .select("id, first_name, last_name, fiscal_code, is_active, is_extra, data_cessazione, staff_departments(name)")
-      .order("last_name")
-      .then(function(result) {
-        var lista = result.error ? [] : (result.data || []);
-        setTuttoStaff(lista);
-        return lista;
-      });
+      .order("last_name");
+    // Super admin: i nomi veri delle schede Alias (agli altri zero righe).
+    var pVeri = superAdmin
+      ? supabase.from("staff_dati_riservati").select("staff_id, first_name, last_name")
+      : Promise.resolve({ data: [] });
+    return Promise.all([pStaff, pVeri]).then(function(res) {
+      var lista = res[0].error ? [] : (res[0].data || []);
+      var veriPer = {};
+      (res[1].error ? [] : (res[1].data || [])).forEach(function(r) { veriPer[r.staff_id] = r; });
+      lista.forEach(function(x) { x.nome_vero = veriPer[x.id] || null; });
+      setTuttoStaff(lista);
+      return lista;
+    });
+  }
+
+  // Per riconoscere i doppioni: le schede Alias si confrontano col nome vero.
+  function perConfronto(lista) {
+    return lista.map(function(x) {
+      if (!x.nome_vero) return x;
+      var c = {};
+      for (var k in x) c[k] = x[k];
+      c.first_name = x.nome_vero.first_name || x.first_name;
+      c.last_name = x.nome_vero.last_name || x.last_name;
+      return c;
+    });
   }
 
   function conTuttoStaff(fn) {
@@ -287,6 +441,12 @@ export default function StaffForm() {
           notes:             d.notes || "",
           is_active:         d.is_active !== false,
           is_extra:          d.is_extra === true
+        });
+        setContrattoIniziale({
+          hire_date:         d.hire_date || "",
+          contract_end_date: d.contract_end_date || "",
+          contract_type:     d.contract_type || "",
+          weekly_hours:      String(d.weekly_hours || 40)
         });
         setEraArchiviata(d.is_active === false && !d.data_cessazione);
         setRecordCaricato(true);
@@ -452,16 +612,31 @@ export default function StaffForm() {
       }
     }
 
+    // Scheda Alias (78): nome, cognome e dati personali della UniLav NON
+    // vanno nel modulo (diventerebbero visibili a tutti). Si mostrano accanto
+    // ai dati veri e il super admin sceglie campo per campo cosa tenere.
+    var schedaAlias = !!riservati;
+    if (schedaAlias) {
+      var letti = {};
+      CAMPI_VERI.forEach(function(c) { letti[c.k] = parsed[c.k] || ""; });
+      setUnilavVeri(letti);
+    }
+    var ore = parsed.ore_settimanali ? Math.round(parseFloat(String(parsed.ore_settimanali).replace(",", "."))) : 0;
+
     setForm(function(prev) {
       var next = {};
       for (var k in prev) next[k] = prev[k];
-      if (parsed.first_name)        next.first_name = parsed.first_name;
-      if (parsed.last_name)         next.last_name = parsed.last_name;
-      if (parsed.fiscal_code)       next.fiscal_code = parsed.fiscal_code;
-      if (parsed.birth_date)        next.birth_date = parsed.birth_date;
-      if (parsed.birth_place)       next.birth_place = parsed.birth_place;
-      if (parsed.address)           next.address = parsed.address;
-      if (parsed.city)              next.city = parsed.city;
+      if (!schedaAlias) {
+        if (parsed.first_name)      next.first_name = parsed.first_name;
+        if (parsed.last_name)       next.last_name = parsed.last_name;
+        if (parsed.fiscal_code)     next.fiscal_code = parsed.fiscal_code;
+        if (parsed.birth_date)      next.birth_date = parsed.birth_date;
+        if (parsed.birth_place)     next.birth_place = parsed.birth_place;
+        if (parsed.address)         next.address = parsed.address;
+        if (parsed.city)            next.city = parsed.city;
+      }
+      // Rinnovo: la scheda prende i valori del contratto nuovo.
+      if (ore > 0)                  next.weekly_hours = ore;
       if (parsed.hire_date)         next.hire_date = parsed.hire_date;
       if (parsed.contract_end_date) next.contract_end_date = parsed.contract_end_date;
       if (contractValue)            next.contract_type = contractValue;
@@ -469,20 +644,36 @@ export default function StaffForm() {
     });
   }
 
+  // Il codice fiscale si cerca con la funzione della 78: al super admin
+  // risponde anche con le schede Alias (il CF sta nei dati veri); agli
+  // altri come prima, sulle sole schede.
+  function schedaDelCf(cf, escludi, fine) {
+    supabase
+      .rpc("dipendenti_da_codice_fiscale", { p_codici: [cf] })
+      .then(function(result) {
+        var righe = (result.error ? [] : (result.data || [])).filter(function(r) { return r.staff_id !== escludi; });
+        if (righe.length === 0) { fine(null); return; }
+        supabase
+          .from("staff_members")
+          .select("id, first_name, last_name, is_active")
+          .eq("id", righe[0].staff_id)
+          .single()
+          .then(function(res) {
+            if (res.error) { fine(null); return; }
+            fine({ id: res.data.id, name: res.data.first_name + " " + res.data.last_name, is_active: res.data.is_active !== false, alias: righe[0].alias === true });
+          });
+      });
+  }
+
   function checkDuplicate(parsed) {
     if (parsed.fiscal_code) {
-      supabase
-        .from("staff_members")
-        .select("id, first_name, last_name, is_active, fiscal_code")
-        .eq("fiscal_code", parsed.fiscal_code)
-        .then(function(result) {
-          if (!result.error && result.data && result.data.length > 0) {
-            var d = result.data[0];
-            setDuplicate({ id: d.id, name: d.first_name + " " + d.last_name, is_active: d.is_active !== false, byName: false });
-          } else {
-            proponiSchedeEsistenti(parsed);
-          }
-        });
+      schedaDelCf(parsed.fiscal_code, null, function(d) {
+        if (d) {
+          setDuplicate({ id: d.id, name: d.name, is_active: d.is_active, byName: false, alias: d.alias });
+        } else {
+          proponiSchedeEsistenti(parsed);
+        }
+      });
     } else {
       proponiSchedeEsistenti(parsed);
     }
@@ -493,10 +684,11 @@ export default function StaffForm() {
   // codice fiscale), che possono essere la stessa persona scritta male.
   function proponiSchedeEsistenti(parsed) {
     conTuttoStaff(function(lista) {
-      var simili = cercaSimili(parsed.first_name, parsed.last_name, lista);
+      var simili = cercaSimili(parsed.first_name, parsed.last_name, perConfronto(lista));
       var idSimili = simili.map(function(x) { return x.id; });
+      // Le schede Alias non hanno il CF sulla scheda ma non sono provvisorie.
       var provvisorie = lista.filter(function(x) {
-        return !x.fiscal_code && idSimili.indexOf(x.id) === -1;
+        return !x.fiscal_code && !x.nome_vero && idSimili.indexOf(x.id) === -1;
       });
       if (simili.length === 0 && provvisorie.length === 0) return;
       setProposte({ simili: simili, provvisorie: provvisorie });
@@ -510,19 +702,9 @@ export default function StaffForm() {
   // In modifica con UniLav: il codice fiscale appartiene gia' a un'altra scheda?
   function controllaCfAltrui(cf) {
     if (!cf) { setCfAltrui(null); return; }
-    supabase
-      .from("staff_members")
-      .select("id, first_name, last_name")
-      .eq("fiscal_code", cf)
-      .neq("id", params.id)
-      .then(function(result) {
-        if (!result.error && result.data && result.data.length > 0) {
-          var d = result.data[0];
-          setCfAltrui({ id: d.id, name: d.first_name + " " + d.last_name });
-        } else {
-          setCfAltrui(null);
-        }
-      });
+    schedaDelCf(cf, params.id, function(d) {
+      setCfAltrui(d ? { id: d.id, name: d.name } : null);
+    });
   }
 
   function etichettePersona(x) {
@@ -612,7 +794,167 @@ export default function StaffForm() {
       });
   }
 
+  // ============================================================
+  // CONTRATTI (migrazione 79): cosa succede allo storico salvando.
+  // Solo il super admin scrive in staff_contratti.
+  //   nuovo          nessuna riga: la prima, dalla UniLav o dalla scheda
+  //   stesso         UniLav con lo stesso inizio dell'ultimo: lo aggiorna
+  //   proroga        inizio dentro l'ultimo: la fine si sposta
+  //   trasformazione inizio dentro l'ultimo, indeterminato: l'ultimo
+  //                  finisce il giorno prima, ne comincia uno senza fine
+  //   rinnovo        inizio dopo la fine dell'ultimo: riga nuova
+  //   vecchia        UniLav piu' vecchia dell'ultimo: lo storico non cambia
+  //   allinea        senza UniLav, date o tipo cambiati a mano: l'ultimo
+  //                  si allinea alla scheda
+  // ============================================================
+  function eIndeterminato(valore) {
+    if (!valore) return false;
+    var c = contractTypes.find(function(t) { return t.value === valore; });
+    var testo = ((c ? c.label : "") + " " + valore).toLowerCase();
+    return testo.indexOf("indeterminato") !== -1;
+  }
+
+  function pianoContratto() {
+    if (!superAdmin || contratti === null) return null;
+    var s = form.hire_date || "";
+    var ultimo = contratti[0] || null;
+    var conUnilav = !!(unilavInfo && unilavInfo.tipo_comunicazione === "assunzione");
+    if (!ultimo) {
+      if (!s && !form.contract_end_date) return null;
+      if (!s) return null;
+      return { tipo: "nuovo" };
+    }
+    if (!conUnilav) {
+      if (!contrattoIniziale) return null;
+      var cambiato = form.hire_date !== contrattoIniziale.hire_date
+        || form.contract_end_date !== contrattoIniziale.contract_end_date
+        || form.contract_type !== contrattoIniziale.contract_type
+        || String(form.weekly_hours) !== contrattoIniziale.weekly_hours;
+      return cambiato ? { tipo: "allinea", ultimo: ultimo } : null;
+    }
+    if (!s) return null;
+    if (ultimo.inizio && s < ultimo.inizio) return { tipo: "vecchia", ultimo: ultimo };
+    if (s === ultimo.inizio) return { tipo: "stesso", ultimo: ultimo };
+    if (ultimo.fine && s > ultimo.fine) return { tipo: "rinnovo", ultimo: ultimo };
+    if (eIndeterminato(form.contract_type)) return { tipo: "trasformazione", ultimo: ultimo };
+    return { tipo: "proroga", ultimo: ultimo };
+  }
+
+  function rigaContratto(staffId, origine) {
+    return {
+      staff_id: staffId,
+      inizio: form.hire_date || null,
+      fine: form.contract_end_date || null,
+      tipo: form.contract_type || null,
+      qualifica: unilavInfo && unilavInfo.qualifica ? unilavInfo.qualifica : null,
+      ore: form.weekly_hours ? parseInt(form.weekly_hours, 10) : null,
+      protocollo: unilavInfo && unilavInfo.protocollo ? unilavInfo.protocollo : null,
+      origine: origine
+    };
+  }
+
+  // Dopo il salvataggio della scheda: Alias, dati veri, contratti, paga.
+  // Ogni passo dice il suo errore; la scheda resta salvata comunque.
+  function passiSuperAdmin(targetId, piano) {
+    var errori = [];
+    var catena = Promise.resolve();
+    function passo(descrizione, fn) {
+      catena = catena.then(function() {
+        return fn().then(function(res) {
+          if (res && res.error) errori.push(descrizione + ": " + res.error.message);
+        });
+      });
+    }
+    if (!superAdmin) return Promise.resolve(errori);
+
+    if (!isEdit && aliasNuovo.nome.trim() && aliasNuovo.cognome.trim()) {
+      passo("Alias non messo", function() {
+        return supabase.rpc("dipendente_metti_alias", { p_staff_id: targetId, p_nome: aliasNuovo.nome, p_cognome: aliasNuovo.cognome });
+      });
+    }
+
+    if (isEdit && riservati && veri) {
+      var cambi = {};
+      var nCambi = 0;
+      CAMPI_VERI.forEach(function(c) {
+        var nuovo = String(veri[c.k] || "").trim();
+        if (nuovo !== String(riservati[c.k] || "")) { cambi[c.k] = nuovo || null; nCambi++; }
+      });
+      if (nCambi > 0) {
+        passo("Dati veri non aggiornati", function() {
+          return supabase.from("staff_dati_riservati").update(cambi).eq("staff_id", targetId);
+        });
+      }
+    }
+
+    var origine = unilavInfo && unilavInfo.tipo_comunicazione === "assunzione" ? "unilav" : "manuale";
+    if (piano && piano.tipo === "nuovo") {
+      passo("Contratto non registrato", function() {
+        return supabase.from("staff_contratti").insert(rigaContratto(targetId, origine));
+      });
+    }
+    if (piano && (piano.tipo === "stesso" || piano.tipo === "proroga" || piano.tipo === "allinea")) {
+      var agg = {
+        fine: form.contract_end_date || null,
+        tipo: form.contract_type || null,
+        ore: form.weekly_hours ? parseInt(form.weekly_hours, 10) : null
+      };
+      if (piano.tipo === "allinea") agg.inizio = form.hire_date || null;
+      if (unilavInfo && unilavInfo.protocollo) agg.protocollo = unilavInfo.protocollo;
+      if (unilavInfo && unilavInfo.qualifica) agg.qualifica = unilavInfo.qualifica;
+      passo("Contratto non aggiornato", function() {
+        return supabase.from("staff_contratti").update(agg).eq("id", piano.ultimo.id);
+      });
+    }
+    if (piano && piano.tipo === "trasformazione") {
+      passo("Contratto precedente non chiuso", function() {
+        return supabase.from("staff_contratti").update({ fine: giornoPrima(form.hire_date) }).eq("id", piano.ultimo.id);
+      });
+      passo("Contratto nuovo non registrato", function() {
+        return supabase.from("staff_contratti").insert(rigaContratto(targetId, origine));
+      });
+    }
+    if (piano && piano.tipo === "rinnovo") {
+      passo("Contratto nuovo non registrato", function() {
+        var riga = rigaContratto(targetId, origine);
+        riga.ferie_riportate = parseFloat(String(ferieRiporto).replace(",", "."));
+        return supabase.from("staff_contratti").insert(riga);
+      });
+    }
+
+    if (piano && (piano.tipo === "rinnovo" || piano.tipo === "trasformazione") && pagaScelta === "nuova" && paga && paga.tipo) {
+      var importo = parseFloat(String(pagaNuova).replace(",", "."));
+      passo("Paga nuova non registrata", function() {
+        if (paga.tipo === "resort") {
+          return supabase.from("stip_stipendi_storico").insert({ staff_id: targetId, importo_mensile: importo, valido_dal: form.hire_date, note: "Rinnovo del contratto" });
+        }
+        return supabase.from("stip_tariffe_storico").insert({ staff_id: targetId, tariffa_oraria: importo, valido_dal: form.hire_date, note: "Rinnovo del contratto" });
+      });
+    }
+
+    return catena.then(function() { return errori; });
+  }
+
   function handleSubmit() {
+    var piano = pianoContratto();
+    if (piano && piano.tipo === "rinnovo") {
+      var f = parseFloat(String(ferieRiporto).replace(",", "."));
+      if (String(ferieRiporto).trim() === "" || isNaN(f) || f < 0) {
+        alert("Rinnovo del contratto: scrivi quanti giorni di ferie riporti nel contratto nuovo (anche 0).");
+        return;
+      }
+    }
+    if (piano && (piano.tipo === "rinnovo" || piano.tipo === "trasformazione") && pagaScelta === "nuova") {
+      var p = parseFloat(String(pagaNuova).replace(",", "."));
+      if (isNaN(p) || p <= 0) {
+        alert("Scrivi la paga nuova, oppure scegli «Replico le condizioni».");
+        return;
+      }
+    }
+    if (!isEdit && superAdmin && (aliasNuovo.nome.trim() !== "") !== (aliasNuovo.cognome.trim() !== "")) {
+      alert("Alias: scrivi sia il nome sia il cognome, oppure lascia vuoti tutti e due.");
+      return;
+    }
     // Un trattino o un'iniziale non sono un nome: senza nome e cognome veri
     // il programma non riconosce la persona quando arriva la sua UniLav.
     if (!haLettereSufficienti(form.first_name) || !haLettereSufficienti(form.last_name)) {
@@ -622,7 +964,7 @@ export default function StaffForm() {
     if (!isEdit && !nuovaConfermata) {
       setSaving(true);
       conTuttoStaff(function(lista) {
-        var simili = cercaSimili(form.first_name, form.last_name, lista);
+        var simili = cercaSimili(form.first_name, form.last_name, perConfronto(lista));
         if (simili.length > 0) {
           setSaving(false);
           setSimiliSalvataggio(simili);
@@ -665,6 +1007,11 @@ export default function StaffForm() {
       is_extra:          form.is_extra
     };
 
+    // Il piano dei contratti si fissa prima di salvare la scheda.
+    var piano = pianoContratto();
+    // Proroga: e' lo stesso contratto, la scheda tiene il suo inizio.
+    if (piano && piano.tipo === "proroga" && piano.ultimo.inizio) payload.hire_date = piano.ultimo.inizio;
+
     var query = isEdit
       ? supabase.from("staff_members").update(payload).eq("id", params.id)
       : supabase.from("staff_members").insert(payload).select().single();
@@ -680,11 +1027,16 @@ export default function StaffForm() {
       var principale = payload.department_id;
       var desiderati = repartiExtra.filter(function(id) { return id !== principale; });
       sincronizzaRepartiExtra(targetId, desiderati, function(err) {
-        setSaving(false);
         if (err) {
           alert("Dipendente salvato, ma i reparti aggiuntivi non sono stati aggiornati: " + err.message);
         }
-        navigate("/staff/" + targetId);
+        passiSuperAdmin(targetId, piano).then(function(errori) {
+          setSaving(false);
+          if (errori.length > 0) {
+            alert("Dipendente salvato, ma:\n- " + errori.join("\n- "));
+          }
+          navigate("/staff/" + targetId);
+        });
       });
     });
   }
@@ -704,6 +1056,11 @@ export default function StaffForm() {
       </div>
     );
   }
+
+  // Chi non e' super admin non scrive nei contratti: se la scheda ne ha,
+  // tipo, ore e date restano come sono (decisione del 18/12, domanda 11).
+  var contrattoBloccato = isEdit && !superAdmin && haPeriodi;
+  var piano = pianoContratto();
 
   return (
     <div className="max-w-3xl mx-auto">
@@ -797,10 +1154,17 @@ export default function StaffForm() {
                     </p>
                     <p className="text-sm text-amber-700 mt-1">
                       {duplicate.name}
+                      {duplicate.alias && " (scheda Alias: il codice fiscale e' nei dati veri)"}
                       {!duplicate.is_active && " (attualmente non attivo)"}
                       {". Se e' la stessa persona, conviene aggiornare la sua scheda invece di crearne una nuova."}
+                      {" Se e' un contratto nuovo (rinnovo, proroga, trasformazione), carica questa UniLav nella sua scheda: lo storico dei contratti la registra."}
                     </p>
                     <div className="flex gap-2 mt-3 flex-wrap">
+                      <button
+                        onClick={function() { completaConUnilav(duplicate.id); }}
+                        className="bg-wine-700 text-white px-3 py-1.5 rounded-lg text-sm hover:bg-wine-800 transition-colors">
+                        Carica questa UniLav nella sua scheda
+                      </button>
                       <button
                         onClick={function() { navigate("/staff/" + duplicate.id + "/modifica"); }}
                         className="bg-amber-600 text-white px-3 py-1.5 rounded-lg text-sm hover:bg-amber-700 transition-colors">
@@ -928,12 +1292,77 @@ export default function StaffForm() {
           </div>
         )}
 
+        {/* Dati veri di una scheda Alias (migrazione 78): solo super admin.
+            Con la UniLav, accanto a ogni campo il valore letto: si sceglie
+            campo per campo cosa tenere. */}
+        {isEdit && superAdmin && riservati && veri && (
+          <div className="bg-white rounded-xl border border-purple-200 p-6">
+            <div className="flex items-center gap-2 mb-1">
+              <UserX size={18} className="text-purple-600" />
+              <h2 className="font-semibold text-gray-800">Dati veri (li vedi solo tu)</h2>
+            </div>
+            <p className="text-sm text-gray-500 mb-4">
+              Questa scheda ha l'Alias «{form.first_name} {form.last_name}»: tutti gli altri vedono solo quello.
+              {unilavVeri && " La UniLav non ha toccato nome e dati personali della scheda: qui sotto, dove la UniLav dice altro, scegli cosa tenere."}
+            </p>
+            <div className="space-y-3">
+              {CAMPI_VERI.map(function(c) {
+                var letto = unilavVeri ? String(unilavVeri[c.k] || "") : "";
+                var diverso = letto !== "" && letto !== String(veri[c.k] || "");
+                return (
+                  <div key={c.k} className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
+                    <label className="text-sm text-gray-600">{c.label}</label>
+                    <input type={c.data ? "date" : "text"} value={veri[c.k]}
+                      onChange={function(e) {
+                        var v = e.target.value;
+                        setVeri(function(prev) { var n = {}; for (var k in prev) n[k] = prev[k]; n[c.k] = v; return n; });
+                      }}
+                      className={"border rounded-lg px-3 py-2 text-sm " + (veri[c.k] ? "border-gray-200" : "border-red-300")}
+                      placeholder="manca" />
+                    <div className="text-sm">
+                      {diverso && (
+                        <button type="button"
+                          onClick={function() { setVeri(function(prev) { var n = {}; for (var k in prev) n[k] = prev[k]; n[c.k] = letto; return n; }); }}
+                          className="border border-purple-300 text-purple-700 px-2 py-1 rounded-lg text-xs hover:bg-purple-50 text-left">
+                          UniLav: {c.data ? formatIsoToIt(letto) : letto} — usa questo
+                        </button>
+                      )}
+                      {unilavVeri && letto !== "" && !diverso && (
+                        <span className="text-xs text-green-700">uguale alla UniLav</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Dati anagrafici */}
         <div className="bg-white rounded-xl border border-gray-200 p-6">
           <div className="flex items-center gap-2 mb-4">
             <UserPlus size={18} className="text-wine-600" />
             <h2 className="font-semibold text-gray-800">Dati anagrafici</h2>
           </div>
+          {/* Alias in inserimento (decisione del 16/12): si salva la scheda
+              coi dati veri e subito dopo si mette l'Alias. */}
+          {!isEdit && superAdmin && (
+            <div className="mb-4 p-4 bg-purple-50 border border-purple-200 rounded-lg">
+              <p className="text-sm font-medium text-purple-900">Alias (facoltativo, lo vedi solo tu)</p>
+              <p className="text-xs text-purple-700 mt-1 mb-3">
+                Se lo scrivi, la scheda mostrerà a tutti questo nome; nome vero, codice fiscale, nascita, indirizzo
+                ed email li vedrai solo tu. L'Alias poi non si toglie, si può solo cambiare.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input type="text" value={aliasNuovo.nome} placeholder="Nome dell'Alias"
+                  onChange={function(e) { setAliasNuovo({ nome: e.target.value, cognome: aliasNuovo.cognome }); }}
+                  className="w-full border border-purple-200 rounded-lg px-3 py-2 text-sm" />
+                <input type="text" value={aliasNuovo.cognome} placeholder="Cognome dell'Alias"
+                  onChange={function(e) { setAliasNuovo({ nome: aliasNuovo.nome, cognome: e.target.value }); }}
+                  className="w-full border border-purple-200 rounded-lg px-3 py-2 text-sm" />
+              </div>
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Nome *</label>
@@ -1097,6 +1526,12 @@ export default function StaffForm() {
             <Calendar size={18} className="text-wine-600" />
             <h2 className="font-semibold text-gray-800">Contratto</h2>
           </div>
+          {contrattoBloccato && (
+            <p className="text-sm text-gray-500 mb-3">
+              Questa scheda ha lo storico dei contratti: tipo, ore e date li cambia il super admin.
+            </p>
+          )}
+          <fieldset disabled={contrattoBloccato} className={contrattoBloccato ? "opacity-60" : ""}>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Tipo contratto</label>
@@ -1131,6 +1566,87 @@ export default function StaffForm() {
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-wine-300" />
             </div>
           </div>
+          </fieldset>
+
+          {/* Cosa succede allo storico dei contratti (migrazione 79): solo super admin */}
+          {piano && (
+            <div className="mt-4 p-4 bg-purple-50 border border-purple-200 rounded-lg space-y-3">
+              <p className="text-sm font-medium text-purple-900">
+                {piano.tipo === "nuovo" && "Storico dei contratti: salvando si registra il primo contratto, dal " + formatIsoToIt(form.hire_date) + (form.contract_end_date ? " al " + formatIsoToIt(form.contract_end_date) : " senza fine") + "."}
+                {piano.tipo === "stesso" && "Questa UniLav è dello stesso contratto dal " + formatIsoToIt(piano.ultimo.inizio) + ": salvando si aggiornano fine, tipo e ore."}
+                {piano.tipo === "proroga" && "Proroga: il contratto dal " + formatIsoToIt(piano.ultimo.inizio) + " si allunga " + (form.contract_end_date ? "fino al " + formatIsoToIt(form.contract_end_date) : "senza fine") + ". La scheda tiene l'inizio del contratto."}
+                {piano.tipo === "trasformazione" && "Trasformazione: il contratto dal " + formatIsoToIt(piano.ultimo.inizio) + " finisce il " + formatIsoToIt(giornoPrima(form.hire_date)) + "; dal " + formatIsoToIt(form.hire_date) + " comincia il contratto nuovo" + (form.contract_end_date ? " fino al " + formatIsoToIt(form.contract_end_date) : ", senza fine") + "."}
+                {piano.tipo === "rinnovo" && "Rinnovo: si aggiunge il contratto dal " + formatIsoToIt(form.hire_date) + (form.contract_end_date ? " al " + formatIsoToIt(form.contract_end_date) : " senza fine") + ". Il contratto precedente (" + formatIsoToIt(piano.ultimo.inizio) + " – " + formatIsoToIt(piano.ultimo.fine) + ") resta nello storico."}
+                {piano.tipo === "vecchia" && "Questa UniLav comincia prima dell'ultimo contratto registrato (dal " + formatIsoToIt(piano.ultimo.inizio) + "): lo storico dei contratti non cambia. Controlla le date prima di salvare."}
+                {piano.tipo === "allinea" && "Hai cambiato tipo, ore o date: salvando si corregge anche l'ultimo contratto dello storico (dal " + formatIsoToIt(piano.ultimo.inizio) + ")."}
+              </p>
+
+              {(piano.tipo === "rinnovo" || piano.tipo === "trasformazione") && contratti && contratti.length > 0 && (
+                <div className="text-xs text-gray-600">
+                  <p className="font-semibold text-gray-700 mb-1">Contratti già registrati</p>
+                  {contratti.map(function(c) {
+                    return (
+                      <p key={c.id}>
+                        {c.inizio ? formatIsoToIt(c.inizio) : "inizio mancante"} – {c.fine ? formatIsoToIt(c.fine) : "senza fine"}
+                        {c.tipo ? " · " + c.tipo : ""}{c.ore ? " · " + c.ore + " ore" : ""}{c.qualifica ? " · " + c.qualifica : ""}
+                      </p>
+                    );
+                  })}
+                </div>
+              )}
+
+              {(piano.tipo === "rinnovo" || piano.tipo === "trasformazione") && paga && (
+                <div>
+                  <p className="text-sm text-gray-800">
+                    {paga.tipo === null && "Nessun profilo paghe: la paga si imposta in Stipendi."}
+                    {paga.tipo && paga.valore === null && "Nessuna paga registrata negli Stipendi."}
+                    {paga.tipo === "resort" && paga.valore !== null && "Paga in vigore: " + numeroIt(paga.valore, 2) + " € al mese, dal " + formatIsoToIt(paga.dal) + "."}
+                    {paga.tipo === "campagna" && paga.valore !== null && "Tariffa in vigore: " + numeroIt(paga.valore, 2) + " € all'ora, dal " + formatIsoToIt(paga.dal) + "."}
+                  </p>
+                  {paga.tipo && (
+                    <div className="flex flex-wrap gap-2 mt-2 items-center">
+                      <button type="button" onClick={function() { setPagaScelta("replico"); }}
+                        className={pagaScelta === "replico" ? "px-3 py-1.5 rounded-lg text-sm bg-purple-700 text-white" : "px-3 py-1.5 rounded-lg text-sm border border-purple-300 text-purple-700"}>
+                        Replico le condizioni
+                      </button>
+                      <button type="button" onClick={function() { setPagaScelta("nuova"); }}
+                        className={pagaScelta === "nuova" ? "px-3 py-1.5 rounded-lg text-sm bg-purple-700 text-white" : "px-3 py-1.5 rounded-lg text-sm border border-purple-300 text-purple-700"}>
+                        {paga.tipo === "resort" ? "Paga nuova" : "Tariffa nuova"}
+                      </button>
+                      {pagaScelta === "nuova" && (
+                        <input type="text" inputMode="decimal" value={pagaNuova}
+                          onChange={function(e) { setPagaNuova(e.target.value); }}
+                          placeholder={paga.tipo === "resort" ? "€ al mese" : "€ all'ora"}
+                          className="w-32 border border-purple-300 rounded-lg px-3 py-1.5 text-sm" />
+                      )}
+                    </div>
+                  )}
+                  {paga.tipo && (
+                    <p className="text-xs text-gray-500 mt-1">
+                      {pagaScelta === "replico"
+                        ? "La paga in vigore resta valida anche per il contratto nuovo: negli Stipendi non si scrive niente."
+                        : "La paga nuova entra negli Stipendi dal " + formatIsoToIt(form.hire_date) + "."}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {piano.tipo === "rinnovo" && (
+                <div>
+                  <p className="text-sm text-gray-800">
+                    {ferieResidue
+                      ? "Risultano " + numeroIt(ferieResidue.residuo, 1) + " giorni di ferie da godere nel " + ferieResidue.anno + "."
+                      : "Le ferie da godere non risultano (nessun dato)."}
+                    {" Quanti giorni riporti nel contratto nuovo? (Se sono stati goduti o liquidati: 0.)"}
+                  </p>
+                  <input type="text" inputMode="decimal" value={ferieRiporto}
+                    onChange={function(e) { setFerieRiporto(e.target.value); }}
+                    placeholder="giorni"
+                    className={"mt-2 w-32 border rounded-lg px-3 py-1.5 text-sm " + (String(ferieRiporto).trim() === "" ? "border-red-300" : "border-purple-300")} />
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Disponibilita — solo in modifica */}

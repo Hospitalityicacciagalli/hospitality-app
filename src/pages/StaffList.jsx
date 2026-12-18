@@ -57,7 +57,14 @@ function daysUntilExpiry(dateStr) {
 
 export default function StaffList() {
   var navigate = useNavigate();
-  var { canEdit } = useAuth();
+  var { canEdit, isSuperAdminReale } = useAuth();
+  // Alias (migrazione 78): l'etichetta e gli incroci li vede solo il super
+  // admin col suo login. Serve solo a MOSTRARE: la protezione e' nel
+  // database (agli altri la tabella riservata restituisce zero righe).
+  var superAdmin = isSuperAdminReale();
+  var [aliasIds, setAliasIds] = useState({});
+  var [incroci, setIncroci] = useState([]);
+  var [unendo, setUnendo] = useState(null);
 
   var [staff, setStaff] = useState([]);
   var [departments, setDepartments] = useState([]);
@@ -82,6 +89,46 @@ export default function StaffList() {
     loadExtraDepartments();
     loadStaff();
   }, []);
+
+  useEffect(function() {
+    if (superAdmin) loadAlias();
+  }, [superAdmin]);
+
+  function loadAlias() {
+    supabase
+      .from("staff_dati_riservati")
+      .select("staff_id")
+      .then(function(result) {
+        if (result.error) return;
+        var mappa = {};
+        (result.data || []).forEach(function(r) { mappa[r.staff_id] = true; });
+        setAliasIds(mappa);
+      });
+    supabase
+      .rpc("dipendente_incroci_alias")
+      .then(function(result) {
+        if (!result.error) setIncroci(result.data || []);
+      });
+  }
+
+  // Unisce la scheda normale nella scheda Alias (migrazione 78/79): il
+  // database rifiuta se la scheda normale ha gia' una storia.
+  function unisci(inc) {
+    if (!confirm("Unire la scheda «" + inc.scheda_nome + "» nella scheda Alias «" + inc.alias_nome + "»?\n\nI dati che mancano all'Alias passano a lui, i contratti si spostano, poi la scheda «" + inc.scheda_nome + "» si cancella. Dove i valori sono diversi vince la scheda Alias.")) return;
+    setUnendo(inc.scheda + "-" + inc.alias);
+    supabase
+      .rpc("dipendente_fondi_in_alias", { p_nuova: inc.scheda, p_alias: inc.alias })
+      .then(function(result) {
+        setUnendo(null);
+        if (result.error) {
+          alert(result.error.message);
+          return;
+        }
+        alert(result.data || "Schede unite.");
+        loadStaff();
+        loadAlias();
+      });
+  }
 
   function loadExtraDepartments() {
     supabase
@@ -197,6 +244,47 @@ export default function StaffList() {
         )}
       </div>
 
+      {/* Incroci con le schede Alias: solo super admin */}
+      {superAdmin && incroci.length > 0 && (
+        <div className="mb-4 bg-purple-50 border border-purple-200 rounded-lg px-4 py-3">
+          <div className="text-sm font-semibold text-purple-900 mb-1">
+            Possibili doppioni di una scheda Alias ({incroci.length})
+          </div>
+          <p className="text-xs text-purple-700 mb-2">
+            Queste schede hanno lo stesso codice fiscale o lo stesso nome vero di una scheda Alias. Le vedi solo tu.
+          </p>
+          {incroci.map(function(inc) {
+            var chiave = inc.scheda + "-" + inc.alias;
+            return (
+              <div key={chiave} className="flex items-center gap-2 py-2 border-t border-purple-100 flex-wrap">
+                <div className="flex-1 min-w-0 text-sm text-gray-900">
+                  <span className="font-medium">{inc.scheda_nome}</span>
+                  <span className="text-gray-500"> e l'Alias </span>
+                  <span className="font-medium">{inc.alias_nome}</span>
+                  <span className="text-xs text-gray-500"> — stesso {inc.motivo}</span>
+                </div>
+                <button
+                  onClick={function() { navigate("/staff/" + inc.scheda); }}
+                  className="border border-purple-300 text-purple-700 px-3 py-1.5 rounded-lg text-sm hover:bg-purple-100">
+                  Apri la scheda
+                </button>
+                <button
+                  onClick={function() { navigate("/staff/" + inc.alias); }}
+                  className="border border-purple-300 text-purple-700 px-3 py-1.5 rounded-lg text-sm hover:bg-purple-100">
+                  Apri l'Alias
+                </button>
+                <button
+                  disabled={unendo === chiave}
+                  onClick={function() { unisci(inc); }}
+                  className="bg-purple-700 text-white px-3 py-1.5 rounded-lg text-sm hover:bg-purple-800 disabled:opacity-50">
+                  {unendo === chiave ? "Unisco..." : "Unisci nell'Alias"}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Avviso contratti in scadenza */}
       {expiringCount > 0 && (
         <div className="mb-4 flex items-center gap-3 bg-amber-50 border border-amber-200 text-amber-800 px-4 py-3 rounded-lg">
@@ -301,6 +389,11 @@ export default function StaffList() {
                       <span className="font-semibold text-gray-900">
                         {member.last_name} {member.first_name}
                       </span>
+                      {superAdmin && aliasIds[member.id] && (
+                        <span className="text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">
+                          Alias
+                        </span>
+                      )}
                       {member.is_extra && (
                         <span className="text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full flex items-center gap-1">
                           <UserCheck size={10} />

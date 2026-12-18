@@ -86,7 +86,16 @@ function leaveDays(start, end) {
 export default function StaffDetail() {
   var navigate = useNavigate();
   var params = useParams();
-  var { canEdit, profile } = useAuth();
+  var { canEdit, profile, isSuperAdminReale } = useAuth();
+
+  // Alias (78) e contratti (79): solo il super admin col suo login. Serve
+  // solo a MOSTRARE: agli altri il database restituisce zero righe.
+  var superAdmin = isSuperAdminReale();
+  var [riservati, setRiservati] = useState(null);
+  var [contratti, setContratti] = useState([]);
+  var [formAlias, setFormAlias] = useState(null);      // { nome, cognome } o null
+  var [formContratto, setFormContratto] = useState(null); // riga in modifica o null
+  var [salvandoExtra, setSalvandoExtra] = useState(false);
 
   var [member, setMember] = useState(null);
   var [availability, setAvailability] = useState([]);
@@ -132,6 +141,141 @@ export default function StaffDetail() {
         loadAvailability();
         loadLeaves();
         setLoading(false);
+      });
+  }
+
+  // Il profilo puo' arrivare dopo la scheda: si carica quando c'e'.
+  useEffect(function() {
+    if (!superAdmin) return;
+    loadRiservati();
+    loadContratti();
+  }, [superAdmin]);
+
+  function loadRiservati() {
+    supabase
+      .from("staff_dati_riservati")
+      .select("*")
+      .eq("staff_id", params.id)
+      .maybeSingle()
+      .then(function(result) {
+        if (!result.error) setRiservati(result.data || null);
+      });
+  }
+
+  function loadContratti() {
+    supabase
+      .from("staff_contratti")
+      .select("*")
+      .eq("staff_id", params.id)
+      .order("inizio", { ascending: false, nullsFirst: false })
+      .then(function(result) {
+        if (!result.error) setContratti(result.data || []);
+      });
+  }
+
+  // Metti o cambia l'Alias (migrazione 78): la prima volta i dati veri
+  // passano nella riservata; dopo cambia solo il testo dell'Alias.
+  function salvaAlias() {
+    if (!formAlias) return;
+    if (!riservati && !confirm("Da adesso la scheda mostra a tutti «" + formAlias.nome.trim() + " " + formAlias.cognome.trim() + "». Il nome vero, il codice fiscale, la nascita, l'indirizzo e l'email li vedi solo tu. L'Alias non si toglie: si può solo cambiare il testo. Procedo?")) return;
+    setSalvandoExtra(true);
+    supabase
+      .rpc("dipendente_metti_alias", { p_staff_id: params.id, p_nome: formAlias.nome, p_cognome: formAlias.cognome })
+      .then(function(result) {
+        setSalvandoExtra(false);
+        if (result.error) {
+          alert(result.error.message);
+          return;
+        }
+        setFormAlias(null);
+        loadMember();
+        loadRiservati();
+      });
+  }
+
+  function nuovoContratto() {
+    setFormContratto({ id: null, inizio: "", fine: "", tipo: "", qualifica: "", ore: "", protocollo: "", ferie_riportate: "0", note: "", origine: "manuale" });
+  }
+
+  function correggiContratto(c) {
+    setFormContratto({
+      id: c.id,
+      inizio: c.inizio || "",
+      fine: c.fine || "",
+      tipo: c.tipo || "",
+      qualifica: c.qualifica || "",
+      ore: c.ore === null || c.ore === undefined ? "" : String(c.ore),
+      protocollo: c.protocollo || "",
+      ferie_riportate: String(c.ferie_riportate || 0),
+      note: c.note || "",
+      origine: c.origine
+    });
+  }
+
+  function cambiaContratto(campo, valore) {
+    setFormContratto(function(prev) {
+      var next = {};
+      for (var k in prev) next[k] = prev[k];
+      next[campo] = valore;
+      return next;
+    });
+  }
+
+  // Il divieto di sovrapposizione e le date in ordine li controlla il
+  // database (migrazione 79): qui si mostra il suo messaggio.
+  function salvaContratto() {
+    var f = formContratto;
+    if (!f.inizio && f.origine !== "scheda") {
+      alert("Scrivi la data di inizio del contratto.");
+      return;
+    }
+    var ferie = parseFloat(String(f.ferie_riportate).replace(",", "."));
+    if (isNaN(ferie) || ferie < 0) {
+      alert("Le ferie riportate devono essere un numero, anche 0.");
+      return;
+    }
+    var payload = {
+      inizio: f.inizio || null,
+      fine: f.fine || null,
+      tipo: f.tipo || null,
+      qualifica: f.qualifica.trim() || null,
+      ore: f.ore ? parseInt(f.ore, 10) : null,
+      protocollo: f.protocollo.trim() || null,
+      ferie_riportate: ferie,
+      note: f.note.trim() || null
+    };
+    var query;
+    if (f.id) {
+      query = supabase.from("staff_contratti").update(payload).eq("id", f.id);
+    } else {
+      payload.staff_id = params.id;
+      payload.origine = "manuale";
+      query = supabase.from("staff_contratti").insert(payload);
+    }
+    setSalvandoExtra(true);
+    query.then(function(result) {
+      setSalvandoExtra(false);
+      if (result.error) {
+        alert("Contratto non salvato: " + result.error.message);
+        return;
+      }
+      setFormContratto(null);
+      loadContratti();
+    });
+  }
+
+  function eliminaContratto(c) {
+    if (!confirm("Eliminare il contratto " + (c.inizio ? "dal " + formatDateShort(c.inizio) : "senza inizio") + (c.fine ? " al " + formatDateShort(c.fine) : " senza fine") + "? Stipendi, Giornate e Turni non lo conteranno più.")) return;
+    supabase
+      .from("staff_contratti")
+      .delete()
+      .eq("id", c.id)
+      .then(function(result) {
+        if (result.error) {
+          alert("Non eliminato: " + result.error.message);
+          return;
+        }
+        loadContratti();
       });
   }
 
@@ -264,6 +408,11 @@ export default function StaffDetail() {
                   style={{ backgroundColor: member.staff_departments.color }}
                 >
                   {member.staff_departments.name}
+                </span>
+              )}
+              {superAdmin && riservati && (
+                <span className="text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">
+                  Alias
                 </span>
               )}
               {member.is_extra && (
@@ -407,6 +556,179 @@ export default function StaffDetail() {
             )}
           </dl>
         </div>
+
+        {/* Dati veri e Alias (migrazione 78): solo super admin */}
+        {superAdmin && (
+          <div className="bg-white rounded-xl border border-purple-200 p-5 md:col-span-2">
+            <div className="flex items-center gap-2 mb-3 flex-wrap">
+              <User size={16} className="text-purple-600" />
+              <h2 className="font-semibold text-gray-800 flex-1">{riservati ? "Dati veri (li vedi solo tu)" : "Alias"}</h2>
+              {!formAlias && (
+                <button
+                  onClick={function() { setFormAlias({ nome: riservati ? member.first_name : "", cognome: riservati ? member.last_name : "" }); }}
+                  className="border border-purple-300 text-purple-700 px-3 py-1.5 rounded-lg text-sm hover:bg-purple-50">
+                  {riservati ? "Cambia Alias" : "Metti Alias"}
+                </button>
+              )}
+            </div>
+            {riservati ? (
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
+                <div className="flex justify-between"><dt className="text-gray-500">Nome vero</dt><dd className="font-medium text-gray-800">{[riservati.first_name, riservati.last_name].filter(Boolean).join(" ") || "manca"}</dd></div>
+                <div className="flex justify-between"><dt className="text-gray-500">Codice Fiscale</dt><dd className="font-mono text-gray-800">{riservati.fiscal_code || "manca"}</dd></div>
+                <div className="flex justify-between"><dt className="text-gray-500">Data nascita</dt><dd className="text-gray-800">{riservati.birth_date ? formatDate(riservati.birth_date) : "manca"}</dd></div>
+                <div className="flex justify-between"><dt className="text-gray-500">Luogo nascita</dt><dd className="text-gray-800">{riservati.birth_place || "manca"}</dd></div>
+                <div className="flex justify-between"><dt className="text-gray-500">Indirizzo</dt><dd className="text-gray-800 text-right">{[riservati.address, riservati.city].filter(Boolean).join(", ") || "manca"}</dd></div>
+                <div className="flex justify-between gap-4"><dt className="text-gray-500">Email</dt><dd className="text-gray-800 truncate">{riservati.email || "manca"}</dd></div>
+              </dl>
+            ) : (
+              <p className="text-sm text-gray-500">Questa scheda mostra il nome vero. Con l'Alias tutti vedranno un altro nome; i dati veri li vedrai solo tu.</p>
+            )}
+            {formAlias && (
+              <div className="mt-3 border-t border-purple-100 pt-3 flex flex-wrap gap-2 items-end">
+                <label className="text-sm">
+                  <span className="block text-gray-500 mb-1">Nome dell'Alias</span>
+                  <input type="text" value={formAlias.nome}
+                    onChange={function(e) { setFormAlias({ nome: e.target.value, cognome: formAlias.cognome }); }}
+                    className="px-3 py-2 border border-gray-300 rounded-lg" />
+                </label>
+                <label className="text-sm">
+                  <span className="block text-gray-500 mb-1">Cognome dell'Alias</span>
+                  <input type="text" value={formAlias.cognome}
+                    onChange={function(e) { setFormAlias({ nome: formAlias.nome, cognome: e.target.value }); }}
+                    className="px-3 py-2 border border-gray-300 rounded-lg" />
+                </label>
+                <button disabled={salvandoExtra} onClick={salvaAlias}
+                  className="bg-purple-700 text-white px-4 py-2 rounded-lg text-sm hover:bg-purple-800 disabled:opacity-50">
+                  Salva Alias
+                </button>
+                <button onClick={function() { setFormAlias(null); }}
+                  className="border border-gray-300 text-gray-600 px-4 py-2 rounded-lg text-sm hover:bg-gray-50">
+                  Annulla
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Storico dei contratti (migrazione 79): solo super admin */}
+        {superAdmin && (
+          <div className="bg-white rounded-xl border border-purple-200 p-5 md:col-span-2">
+            <div className="flex items-center gap-2 mb-1 flex-wrap">
+              <Briefcase size={16} className="text-purple-600" />
+              <h2 className="font-semibold text-gray-800 flex-1">Contratti (li vedi solo tu)</h2>
+              {!formContratto && (
+                <button onClick={nuovoContratto}
+                  className="flex items-center gap-1 border border-purple-300 text-purple-700 px-3 py-1.5 rounded-lg text-sm hover:bg-purple-50">
+                  <Plus size={14} /> Aggiungi contratto
+                </button>
+              )}
+            </div>
+            {contratti.length > 0 && (
+              <p className="text-xs text-gray-500 mb-3">
+                Primo contratto registrato nel programma: {contratti[contratti.length - 1].inizio ? "dal " + formatDateShort(contratti[contratti.length - 1].inizio) : "inizio mancante"}.
+                Stipendi, Giornate e Turni contano questi periodi.
+              </p>
+            )}
+            {contratti.length === 0 && !formContratto && (
+              <p className="text-sm text-gray-500">Nessun contratto registrato: Stipendi, Giornate e Turni usano le date della scheda.</p>
+            )}
+            {contratti.length > 0 && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-left text-xs text-gray-500 border-b">
+                      <th className="py-1 pr-2">Dal</th>
+                      <th className="py-1 pr-2">Al</th>
+                      <th className="py-1 pr-2">Tipo</th>
+                      <th className="py-1 pr-2">Qualifica</th>
+                      <th className="py-1 pr-2">Ore</th>
+                      <th className="py-1 pr-2">Protocollo</th>
+                      <th className="py-1 pr-2">Ferie riportate</th>
+                      <th className="py-1 pr-2">Da</th>
+                      <th className="py-1"></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {contratti.map(function(c) {
+                      return (
+                        <tr key={c.id} className="border-b border-gray-100">
+                          <td className="py-1.5 pr-2">{c.inizio ? formatDateShort(c.inizio) : <span className="text-red-600">manca</span>}</td>
+                          <td className="py-1.5 pr-2">{c.fine ? formatDateShort(c.fine) : "senza fine"}</td>
+                          <td className="py-1.5 pr-2">{CONTRACT_LABELS[c.tipo] || c.tipo || "—"}</td>
+                          <td className="py-1.5 pr-2">{c.qualifica || "—"}</td>
+                          <td className="py-1.5 pr-2">{c.ore === null || c.ore === undefined ? "—" : c.ore}</td>
+                          <td className="py-1.5 pr-2 font-mono text-xs">{c.protocollo || "—"}</td>
+                          <td className="py-1.5 pr-2">{c.ferie_riportate || 0}</td>
+                          <td className="py-1.5 pr-2 text-xs text-gray-500">{c.origine === "unilav" ? "UniLav" : c.origine === "scheda" ? "scheda" : "a mano"}</td>
+                          <td className="py-1.5 whitespace-nowrap text-right">
+                            <button onClick={function() { correggiContratto(c); }}
+                              className="text-xs text-purple-700 hover:underline mr-3">Correggi</button>
+                            <button onClick={function() { eliminaContratto(c); }}
+                              className="text-xs text-red-600 hover:underline">Elimina</button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {formContratto && (
+              <div className="mt-3 border-t border-purple-100 pt-3 space-y-3">
+                <div className="text-sm font-medium text-gray-800">{formContratto.id ? "Correggi il contratto" : "Nuovo contratto"}</div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <label className="text-sm"><span className="block text-gray-500 mb-1">Dal</span>
+                    <input type="date" value={formContratto.inizio} onChange={function(e) { cambiaContratto("inizio", e.target.value); }}
+                      className="w-full px-2 py-2 border border-gray-300 rounded-lg" /></label>
+                  <label className="text-sm"><span className="block text-gray-500 mb-1">Al (vuoto = senza fine)</span>
+                    <input type="date" value={formContratto.fine} onChange={function(e) { cambiaContratto("fine", e.target.value); }}
+                      className="w-full px-2 py-2 border border-gray-300 rounded-lg" /></label>
+                  <label className="text-sm"><span className="block text-gray-500 mb-1">Ore settimanali</span>
+                    <input type="number" value={formContratto.ore} onChange={function(e) { cambiaContratto("ore", e.target.value); }}
+                      className="w-full px-2 py-2 border border-gray-300 rounded-lg" /></label>
+                  <label className="text-sm"><span className="block text-gray-500 mb-1">Ferie riportate (giorni)</span>
+                    <input type="text" inputMode="decimal" value={formContratto.ferie_riportate} onChange={function(e) { cambiaContratto("ferie_riportate", e.target.value); }}
+                      className="w-full px-2 py-2 border border-gray-300 rounded-lg" /></label>
+                </div>
+                <div>
+                  <span className="block text-sm text-gray-500 mb-1">Tipo</span>
+                  <div className="flex flex-wrap gap-2">
+                    {Object.keys(CONTRACT_LABELS).map(function(k) {
+                      return (
+                        <button key={k} type="button" onClick={function() { cambiaContratto("tipo", formContratto.tipo === k ? "" : k); }}
+                          className={formContratto.tipo === k ? "px-3 py-1.5 rounded-lg text-sm bg-purple-700 text-white" : "px-3 py-1.5 rounded-lg text-sm border border-gray-300 text-gray-700"}>
+                          {CONTRACT_LABELS[k]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <label className="text-sm"><span className="block text-gray-500 mb-1">Qualifica</span>
+                    <input type="text" value={formContratto.qualifica} onChange={function(e) { cambiaContratto("qualifica", e.target.value); }}
+                      className="w-full px-2 py-2 border border-gray-300 rounded-lg" /></label>
+                  <label className="text-sm"><span className="block text-gray-500 mb-1">Protocollo UniLav</span>
+                    <input type="text" value={formContratto.protocollo} onChange={function(e) { cambiaContratto("protocollo", e.target.value); }}
+                      className="w-full px-2 py-2 border border-gray-300 rounded-lg" /></label>
+                  <label className="text-sm"><span className="block text-gray-500 mb-1">Note</span>
+                    <input type="text" value={formContratto.note} onChange={function(e) { cambiaContratto("note", e.target.value); }}
+                      className="w-full px-2 py-2 border border-gray-300 rounded-lg" /></label>
+                </div>
+                <p className="text-xs text-gray-500">Qui cambia solo lo storico dei contratti: le date della scheda restano come sono.</p>
+                <div className="flex gap-2">
+                  <button disabled={salvandoExtra} onClick={salvaContratto}
+                    className="bg-purple-700 text-white px-4 py-2 rounded-lg text-sm hover:bg-purple-800 disabled:opacity-50">
+                    Salva contratto
+                  </button>
+                  <button onClick={function() { setFormContratto(null); }}
+                    className="border border-gray-300 text-gray-600 px-4 py-2 rounded-lg text-sm hover:bg-gray-50">
+                    Annulla
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Disponibilità settimanale */}
         <div className="bg-white rounded-xl border border-gray-200 p-5">
