@@ -42,6 +42,15 @@
   `npx --no-install esbuild <file> --loader:.js=jsx --log-level=warning --outfile=NUL`.
 - Permessi/menu/rotte: `AuthContext.jsx` + `App.jsx` + `Layout.jsx` nello stesso commit.
 
+## Plugin ponytail (installato il 18/12/2026) — vale meno di questo file
+- Ponytail («scrivi il minimo che funziona») è attivo in ogni sessione. Le sue regole valgono
+  **solo dove non contraddicono questo file**: in caso di conflitto vince sempre il CLAUDE.md.
+- «Modifica più corta» riguarda il codice scritto, **non la consegna**: i file a Florestano restano
+  sempre completi, con la sequenza di lavoro, le migrazioni a passi ripetibili, il passo 0 e le verifiche V.
+- **Niente file di test** né controlli automatici nuovi aggiunti di iniziativa: il progetto non ha una
+  suite di test. Le prove restano il verbale di prova e le verifiche V delle migrazioni.
+- Non togliere controlli, permessi (`canEdit`), verifiche o passi di sicurezza per accorciare il codice.
+
 ## Convenzioni SQL (migrazioni)
 - File in `supabase/migrazioni/NN_nome.sql`. Il **numero si assegna quando si scrive il file**,
   mai prenotato prima (regola 25; il 38 è bruciato).
