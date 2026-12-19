@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
+import { useAuth } from '../lib/AuthContext';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
@@ -113,6 +114,8 @@ function parsePagina(text) {
 
 export default function BustePagaPage() {
   var navigate = useNavigate();
+  var { isSuperAdminReale } = useAuth();
+  var superAdmin = isSuperAdminReale();
 
   var oggi = new Date();
   var [anno, setAnno] = useState(oggi.getFullYear());
@@ -126,6 +129,11 @@ export default function BustePagaPage() {
   var [profiloByStaff, setProfiloByStaff] = useState({});
   var [rigaByStaff, setRigaByStaff] = useState({});
   var [giornatePrecByStaff, setGiornatePrecByStaff] = useState({});
+  // Alias (migrazione 78): schede per id, nomi veri (solo super admin),
+  // schede trovate dal codice fiscale con dipendenti_da_codice_fiscale
+  var [staffById, setStaffById] = useState({});
+  var [veriByStaff, setVeriByStaff] = useState({});
+  var [staffByCFRiservato, setStaffByCFRiservato] = useState({});
 
   // Risultato del parsing PDF
   var [parsedRaw, setParsedRaw] = useState(null);   // array o null
@@ -143,7 +151,7 @@ export default function BustePagaPage() {
 
   useEffect(function () {
     loadMonthData();
-  }, [anno, mese]);
+  }, [anno, mese, superAdmin]);
 
   function loadMonthData() {
     setLoading(true);
@@ -165,20 +173,40 @@ export default function BustePagaPage() {
       .select('*')
       .eq('anno', anno);
 
-    Promise.all([pStaff, pProfili, pMesi]).then(function (results) {
+    // Nomi veri delle schede Alias: la tabella risponde solo al super admin
+    var pVeri = superAdmin
+      ? supabase.from('staff_dati_riservati').select('staff_id, first_name, last_name')
+      : Promise.resolve({ data: [] });
+
+    Promise.all([pStaff, pProfili, pMesi, pVeri]).then(function (results) {
       var staff = results[0].data || [];
       var profili = results[1].data || [];
       var mesiAnno = results[2].data || [];
+      var veri = results[3].error ? [] : (results[3].data || []);
 
       var byCF = {};
       var byName = {};
+      var byId = {};
       staff.forEach(function (s) {
+        byId[s.id] = s;
         if (s.fiscal_code) byCF[normCF(s.fiscal_code)] = s;
         byName[normName((s.last_name || '') + (s.first_name || ''))] = s;
         byName[normName((s.first_name || '') + (s.last_name || ''))] = s;
       });
+      var veriMap = {};
+      veri.forEach(function (v) {
+        var s = byId[v.staff_id];
+        if (!s) return;
+        veriMap[v.staff_id] = v;
+        if (v.first_name || v.last_name) {
+          byName[normName((v.last_name || '') + (v.first_name || ''))] = s;
+          byName[normName((v.first_name || '') + (v.last_name || ''))] = s;
+        }
+      });
       setStaffByCF(byCF);
       setStaffByName(byName);
+      setStaffById(byId);
+      setVeriByStaff(veriMap);
 
       var profMap = {};
       profili.forEach(function (p) { profMap[p.staff_id] = p; });
@@ -251,10 +279,28 @@ export default function BustePagaPage() {
       }
       setPdfPeriodo(per);
 
-      setParsedRaw(rows);
-      setModo(modoFile);
-      setEdits({});
-      setParseLoading(false);
+      // I codici fiscali che non stanno nelle schede si chiedono al database:
+      // al super admin risponde anche con le schede Alias (il codice vero sta
+      // nei dati riservati); agli altri quelle persone restano non abbinate.
+      var mancanti = rows
+        .map(function (p) { return normCF(p.cf); })
+        .filter(function (cf) { return cf && !staffByCF[cf]; });
+      var pRiservati = mancanti.length === 0
+        ? Promise.resolve({ data: [] })
+        : supabase.rpc('dipendenti_da_codice_fiscale', { p_codici: mancanti });
+
+      return pRiservati.then(function (res) {
+        var mappa = {};
+        (res.error ? [] : (res.data || [])).forEach(function (r) {
+          var cf = normCF(r.codice_fiscale);
+          if (!mappa[cf] && staffById[r.staff_id]) mappa[cf] = staffById[r.staff_id];
+        });
+        setStaffByCFRiservato(mappa);
+        setParsedRaw(rows);
+        setModo(modoFile);
+        setEdits({});
+        setParseLoading(false);
+      });
     }).catch(function (err) {
       console.error('Errore lettura PDF:', err);
       setParseLoading(false);
@@ -273,6 +319,7 @@ export default function BustePagaPage() {
 
     parsedRaw.forEach(function (p) {
       var staff = staffByCF[normCF(p.cf)];
+      if (!staff) staff = staffByCFRiservato[normCF(p.cf)];
       if (!staff) staff = staffByName[normName(p.nome)];
 
       if (!staff) {
@@ -349,11 +396,20 @@ export default function BustePagaPage() {
     return { color: color, label: row.proiezione + ' su ' + row.target };
   }
 
+  // Nome vero di una scheda Alias (solo super admin); '' se non e' Alias
+  // o se nei dati riservati il nome manca
+  function nomeVero(staffId) {
+    var v = veriByStaff[staffId];
+    if (!v) return '';
+    return ((v.last_name || '') + ' ' + (v.first_name || '')).trim();
+  }
+
   // Testo istruzioni per la consulente (solo modalita' prova)
   function testoIstruzioni(matched) {
     var righe = [];
     matched.forEach(function (row) {
-      var nome = row.staff.last_name + ' ' + row.staff.first_name;
+      // La consulente conosce la persona col nome vero, non con l'Alias
+      var nome = nomeVero(row.staff.id) || (row.staff.last_name + ' ' + row.staff.first_name);
       var prop = row.parsed.giornate;
       var corr = parseNum(row.corrette);
       var parti = [];
@@ -606,6 +662,12 @@ export default function BustePagaPage() {
                     <tr key={p.cf} className="border-b border-gray-100 hover:bg-gray-50">
                       <td className="px-3 py-2 whitespace-nowrap font-medium text-gray-900">
                         {row.staff.last_name} {row.staff.first_name}
+                        {veriByStaff[row.staff.id] && (
+                          <span className="ml-2 text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">Alias</span>
+                        )}
+                        {veriByStaff[row.staff.id] && (
+                          <span className="ml-2 text-xs text-gray-400">{nomeVero(row.staff.id) || 'nome vero mancante'}</span>
+                        )}
                         {row.staff.is_active === false && <span className="ml-2 text-xs text-gray-400 italic">(cessato)</span>}
                         {vuoto && <span className="ml-2 text-xs text-gray-400 italic">(non lavorato)</span>}
                       </td>

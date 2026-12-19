@@ -145,9 +145,12 @@ export default function CessazioneDipendentePage() {
   var profile = auth.profile;
 
   var canManage = canEdit("staff");
+  var superAdmin = auth.isSuperAdminReale();
 
   var [loading, setLoading] = useState(true);
   var [staff, setStaff] = useState([]);
+  // Alias (migrazione 78): nomi veri per scheda, solo super admin
+  var [veri, setVeri] = useState({});
 
   // Modo di lavoro: 'scelta' | 'unilav' | 'manuale'
   var [modo, setModo] = useState("scelta");
@@ -176,10 +179,21 @@ export default function CessazioneDipendentePage() {
 
   useEffect(function() {
     loadStaff();
-  }, []);
+  }, [superAdmin]);
 
   function loadStaff() {
     setLoading(true);
+    if (superAdmin) {
+      // La tabella dei dati veri risponde solo al super admin
+      supabase
+        .from("staff_dati_riservati")
+        .select("staff_id, first_name, last_name")
+        .then(function(result) {
+          var mappa = {};
+          (result.error ? [] : (result.data || [])).forEach(function(r) { mappa[r.staff_id] = r; });
+          setVeri(mappa);
+        });
+    }
     supabase
       .from("staff_members")
       .select("id, first_name, last_name, fiscal_code, is_active, hire_date, contract_end_date, contract_end_date_prevista, data_cessazione, cessazione_codice, cessazione_motivo, cessazione_protocollo, cessazione_origine, cessazione_registrata_il, cessazione_registrata_da, staff_departments(id, name, color)")
@@ -236,28 +250,41 @@ export default function CessazioneDipendentePage() {
           return;
         }
 
-        var membro = null;
-        for (var i = 0; i < staff.length; i++) {
-          if (staff[i].fiscal_code && staff[i].fiscal_code.toUpperCase() === parsed.fiscal_code.toUpperCase()) {
-            membro = staff[i];
-            break;
-          }
-        }
-        if (!membro) {
-          setPdfError("Nessun dipendente in anagrafica con codice fiscale " + parsed.fiscal_code + ". Va inserito prima in Staff.");
-          return;
-        }
+        // Il codice fiscale si cerca con la funzione della 78: al super admin
+        // risponde anche con le schede Alias (il codice vero sta nei dati
+        // riservati); agli altri solo con le schede normali.
+        setPdfLoading(true);
+        return supabase
+          .rpc("dipendenti_da_codice_fiscale", { p_codici: [parsed.fiscal_code] })
+          .then(function(result) {
+            setPdfLoading(false);
+            if (result.error) {
+              setPdfError("Errore nella ricerca del codice fiscale: " + result.error.message);
+              return;
+            }
+            var membro = null;
+            (result.data || []).forEach(function(r) {
+              if (membro) return;
+              for (var i = 0; i < staff.length; i++) {
+                if (staff[i].id === r.staff_id) { membro = staff[i]; break; }
+              }
+            });
+            if (!membro) {
+              setPdfError("Nessun dipendente in anagrafica con codice fiscale " + parsed.fiscal_code + ". Va inserito prima in Staff.");
+              return;
+            }
 
-        setProposta({
-          staff_id:           membro.id,
-          membro:             membro,
-          origine:            "unilav",
-          data_cessazione:    parsed.data_cessazione,
-          codice:             parsed.codice,
-          motivo:             parsed.motivo,
-          protocollo:         parsed.protocollo,
-          data_fine_rapporto: parsed.data_fine_rapporto
-        });
+            setProposta({
+              staff_id:           membro.id,
+              membro:             membro,
+              origine:            "unilav",
+              data_cessazione:    parsed.data_cessazione,
+              codice:             parsed.codice,
+              motivo:             parsed.motivo,
+              protocollo:         parsed.protocollo,
+              data_fine_rapporto: parsed.data_fine_rapporto
+            });
+          });
       }).catch(function(err) {
         setPdfLoading(false);
         setPdfError("Errore nella lettura del PDF: " + (err && err.message ? err.message : "file non valido"));
@@ -339,13 +366,32 @@ export default function CessazioneDipendentePage() {
           return;
         }
         setDone({
-          nome: membro.first_name + " " + membro.last_name,
+          nome: membro.first_name + " " + membro.last_name + (veri[membro.id] ? " (" + (nomeVero(membro.id) || "nome vero mancante") + ")" : ""),
           staff_id: proposta.staff_id,
           data: proposta.data_cessazione
         });
         setProposta(null);
         loadStaff();
       });
+  }
+
+  // Nome vero di una scheda Alias (solo super admin); '' se non e' Alias
+  // o se nei dati riservati il nome manca
+  function nomeVero(staffId) {
+    var v = veri[staffId];
+    if (!v) return "";
+    return ((v.last_name || "") + " " + (v.first_name || "")).trim();
+  }
+
+  // Etichetta «Alias» e nome vero in grigio, accanto al nome della scheda
+  function segnoAlias(staffId) {
+    if (!veri[staffId]) return null;
+    return (
+      <span>
+        <span className="ml-2 text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">Alias</span>
+        <span className="ml-2 text-xs text-gray-400 font-normal">{nomeVero(staffId) || "nome vero mancante"}</span>
+      </span>
+    );
   }
 
   // ----------------------------------------------------------
@@ -371,7 +417,7 @@ export default function CessazioneDipendentePage() {
 
   var candidati = staff.filter(function(s) {
     if (search === "") return true;
-    var full = (s.last_name + " " + s.first_name).toLowerCase();
+    var full = (s.last_name + " " + s.first_name + " " + nomeVero(s.id)).toLowerCase();
     return full.indexOf(search.toLowerCase()) !== -1;
   });
 
@@ -620,6 +666,7 @@ export default function CessazioneDipendentePage() {
                     <div className="flex-1 min-w-0">
                       <div className="text-sm font-medium text-gray-900">
                         {s.last_name} {s.first_name}
+                        {segnoAlias(s.id)}
                         {s.data_cessazione && (
                           <span className="ml-2 text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full">
                             gia&rsquo; cessato il {formatIt(s.data_cessazione)}
@@ -714,6 +761,7 @@ export default function CessazioneDipendentePage() {
                 <span className="text-gray-500 w-40 flex-shrink-0">Dipendente</span>
                 <span className="font-semibold text-gray-900">
                   {proposta.membro.last_name} {proposta.membro.first_name}
+                  {segnoAlias(proposta.membro.id)}
                 </span>
               </div>
               <div className="flex gap-2">

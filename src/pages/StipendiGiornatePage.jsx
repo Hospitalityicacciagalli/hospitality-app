@@ -464,6 +464,21 @@ export default function StipendiGiornatePage() {
   // Export Excel
   // ----------------------------------------------------------
   function esportaExcel() {
+    // Alias (migrazione 78): se scarica il super admin, nel file va il nome
+    // vero (documento per il consulente); per gli altri resta l'Alias.
+    if (!auth.isSuperAdminReale()) { scriviExcel({}); return; }
+    supabase
+      .from('staff_dati_riservati')
+      .select('staff_id, first_name, last_name')
+      .then(function (res) {
+        if (res.error) { alert('Non riesco a leggere i nomi veri: ' + res.error.message); return; }
+        var veri = {};
+        (res.data || []).forEach(function (v) { veri[v.staff_id] = v; });
+        scriviExcel(veri);
+      });
+  }
+
+  function scriviExcel(veri) {
     var aoa = [];
     var testata = ['Settore', 'Nominativo'];
     for (var i = 0; i < 12; i++) testata.push(MESI_CORTI[i]);
@@ -481,7 +496,13 @@ export default function StipendiGiornatePage() {
       perSettore[settore].forEach(function (r) {
         var riga = [];
         riga.push(settore);
-        riga.push((r.staff.last_name || '') + ' ' + (r.staff.first_name || ''));
+        var nome = (r.staff.last_name || '') + ' ' + (r.staff.first_name || '');
+        var v = veri[r.staff.id];
+        if (v) {
+          var vero = ((v.last_name || '') + ' ' + (v.first_name || '')).trim();
+          nome = vero || (nome + ' (nome vero mancante)');
+        }
+        riga.push(nome);
         for (var i = 0; i < 12; i++) {
           var c = r.celle[i];
           var conta = c && c.valore !== null && (c.stato === 'definitiva' || (c.stato === 'prova' && includiProva));
