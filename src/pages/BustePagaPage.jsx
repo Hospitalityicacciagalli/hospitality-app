@@ -122,6 +122,7 @@ export default function BustePagaPage() {
   var [mese, setMese] = useState(oggi.getMonth() + 1);
 
   var [loading, setLoading] = useState(true);
+  var [letturaErrore, setLetturaErrore] = useState(null); // lettura del mese non riuscita
 
   // Dati dal database per il mese/anno selezionato
   var [staffByCF, setStaffByCF] = useState({});
@@ -130,7 +131,7 @@ export default function BustePagaPage() {
   var [rigaByStaff, setRigaByStaff] = useState({});
   var [giornatePrecByStaff, setGiornatePrecByStaff] = useState({});
   // Alias (migrazione 78): schede per id, nomi veri (solo super admin),
-  // schede trovate dal codice fiscale con dipendenti_da_codice_fiscale
+  // id delle schede trovate dal codice fiscale con dipendenti_da_codice_fiscale
   var [staffById, setStaffById] = useState({});
   var [veriByStaff, setVeriByStaff] = useState({});
   var [staffByCFRiservato, setStaffByCFRiservato] = useState({});
@@ -155,6 +156,7 @@ export default function BustePagaPage() {
 
   function loadMonthData() {
     setLoading(true);
+    setLetturaErrore(null);
 
     // Tutti i dipendenti, attivi e cessati: la busta di un mese si lavora a
     // inizio del mese dopo, e un cessato il 31 risulta gia' is_active=false.
@@ -179,10 +181,19 @@ export default function BustePagaPage() {
       : Promise.resolve({ data: [] });
 
     Promise.all([pStaff, pProfili, pMesi, pVeri]).then(function (results) {
+      // Una lettura fallita non e' un elenco vuoto: senza questi dati una
+      // persona Alias sembrerebbe non abbinata, o senza nome vero.
+      var fallita = results.find(function (r) { return r.error; });
+      if (fallita) {
+        setLetturaErrore(fallita.error.message);
+        setLoading(false);
+        return;
+      }
+
       var staff = results[0].data || [];
       var profili = results[1].data || [];
       var mesiAnno = results[2].data || [];
-      var veri = results[3].error ? [] : (results[3].data || []);
+      var veri = results[3].data || [];
 
       var byCF = {};
       var byName = {};
@@ -290,10 +301,16 @@ export default function BustePagaPage() {
         : supabase.rpc('dipendenti_da_codice_fiscale', { p_codici: mancanti });
 
       return pRiservati.then(function (res) {
+        if (res.error) {
+          setParseLoading(false);
+          setParsedRaw(null);
+          setParseError('Non riesco a cercare i codici fiscali nel database (' + res.error.message + '). Non ho salvato niente: ricarica lo stesso PDF.');
+          return;
+        }
         var mappa = {};
-        (res.error ? [] : (res.data || [])).forEach(function (r) {
+        (res.data || []).forEach(function (r) {
           var cf = normCF(r.codice_fiscale);
-          if (!mappa[cf] && staffById[r.staff_id]) mappa[cf] = staffById[r.staff_id];
+          if (!mappa[cf]) mappa[cf] = r.staff_id;
         });
         setStaffByCFRiservato(mappa);
         setParsedRaw(rows);
@@ -319,7 +336,7 @@ export default function BustePagaPage() {
 
     parsedRaw.forEach(function (p) {
       var staff = staffByCF[normCF(p.cf)];
-      if (!staff) staff = staffByCFRiservato[normCF(p.cf)];
+      if (!staff) staff = staffById[staffByCFRiservato[normCF(p.cf)]];
       if (!staff) staff = staffByName[normName(p.nome)];
 
       if (!staff) {
@@ -617,8 +634,24 @@ export default function BustePagaPage() {
         <div className="text-center text-gray-400 text-sm py-8">Caricamento dati del mese...</div>
       )}
 
+      {!loading && letturaErrore && (
+        <div className="bg-red-50 border border-red-200 rounded-xl p-4 mb-5 flex items-start gap-3">
+          <AlertTriangle size={18} className="text-red-500 flex-shrink-0 mt-0.5" />
+          <div>
+            <p className="text-sm font-medium text-red-800">Non riesco a leggere i dati del mese</p>
+            <p className="text-sm text-red-700 mt-1">
+              Senza questi dati i cedolini potrebbero risultare non abbinati o col nome sbagliato: finché la lettura non riesce non si salva niente. ({letturaErrore})
+            </p>
+            <button onClick={loadMonthData}
+              className="mt-3 border border-red-300 text-red-700 px-3 py-1.5 rounded-lg text-sm hover:bg-red-100 transition-colors">
+              Riprova
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Tabella confronto */}
-      {!loading && parsedRaw && (
+      {!loading && !letturaErrore && parsedRaw && (
         <div className="bg-white border border-gray-200 rounded-xl overflow-hidden mb-5">
           <div className="px-4 py-3 border-b border-gray-200 flex items-center justify-between flex-wrap gap-2">
             <div className="text-sm font-semibold text-gray-700">
@@ -731,7 +764,7 @@ export default function BustePagaPage() {
       )}
 
       {/* Dipendenti non abbinati */}
-      {!loading && parsedRaw && unmatched.length > 0 && (
+      {!loading && !letturaErrore && parsedRaw && unmatched.length > 0 && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 mb-5">
           <div className="flex items-center gap-2 mb-2">
             <AlertTriangle size={16} className="text-amber-500" />
@@ -755,7 +788,7 @@ export default function BustePagaPage() {
       )}
 
       {/* Testo istruzioni consulente */}
-      {!loading && parsedRaw && modo === 'prova' && (
+      {!loading && !letturaErrore && parsedRaw && modo === 'prova' && (
         <div className="bg-white border border-gray-200 rounded-xl p-4 mb-5">
           <div className="flex items-center justify-between mb-2">
             <h3 className="text-sm font-semibold text-gray-700">Testo per la consulente</h3>
@@ -779,7 +812,7 @@ export default function BustePagaPage() {
         </div>
       )}
 
-      {!loading && !parsedRaw && !parseLoading && (
+      {!loading && !letturaErrore && !parsedRaw && !parseLoading && (
         <div className="bg-white border border-gray-200 rounded-xl p-10 text-center text-gray-400">
           <FileText size={40} className="mx-auto mb-3 text-gray-300" />
           <p className="text-sm">Carica un cedolino di prova o un LUL definitivo per iniziare il confronto.</p>

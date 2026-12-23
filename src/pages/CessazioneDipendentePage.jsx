@@ -151,6 +151,7 @@ export default function CessazioneDipendentePage() {
   var [staff, setStaff] = useState([]);
   // Alias (migrazione 78): nomi veri per scheda, solo super admin
   var [veri, setVeri] = useState({});
+  var [veriErrore, setVeriErrore] = useState(null);
 
   // Modo di lavoro: 'scelta' | 'unilav' | 'manuale'
   var [modo, setModo] = useState("scelta");
@@ -181,19 +182,23 @@ export default function CessazioneDipendentePage() {
     loadStaff();
   }, [superAdmin]);
 
+  // La tabella dei dati veri risponde solo al super admin
+  function loadVeri() {
+    setVeriErrore(null);
+    supabase
+      .from("staff_dati_riservati")
+      .select("staff_id, first_name, last_name")
+      .then(function(result) {
+        if (result.error) { setVeriErrore(result.error.message); return; }
+        var mappa = {};
+        (result.data || []).forEach(function(r) { mappa[r.staff_id] = r; });
+        setVeri(mappa);
+      });
+  }
+
   function loadStaff() {
     setLoading(true);
-    if (superAdmin) {
-      // La tabella dei dati veri risponde solo al super admin
-      supabase
-        .from("staff_dati_riservati")
-        .select("staff_id, first_name, last_name")
-        .then(function(result) {
-          var mappa = {};
-          (result.error ? [] : (result.data || [])).forEach(function(r) { mappa[r.staff_id] = r; });
-          setVeri(mappa);
-        });
-    }
+    if (superAdmin) loadVeri();
     supabase
       .from("staff_members")
       .select("id, first_name, last_name, fiscal_code, is_active, hire_date, contract_end_date, contract_end_date_prevista, data_cessazione, cessazione_codice, cessazione_motivo, cessazione_protocollo, cessazione_origine, cessazione_registrata_il, cessazione_registrata_da, staff_departments(id, name, color)")
@@ -447,6 +452,21 @@ export default function CessazioneDipendentePage() {
           <p className="text-sm text-gray-500">Chiudi il rapporto di lavoro da UniLav o a mano</p>
         </div>
       </div>
+
+      {/* Nomi veri non letti: si avvisa, la cessazione si registra lo stesso */}
+      {veriErrore && (
+        <div className="mb-6 p-4 bg-amber-50 border border-amber-300 rounded-xl">
+          <p className="text-sm font-medium text-amber-800">Non riesco a leggere i nomi veri delle schede Alias</p>
+          <p className="text-sm text-amber-700 mt-1">
+            Le schede Alias compaiono senza etichetta e non si trovano cercando il nome vero. La cessazione si può registrare lo stesso. ({veriErrore})
+          </p>
+          <button
+            onClick={loadVeri}
+            className="mt-3 border border-amber-300 text-amber-800 px-3 py-1.5 rounded-lg text-sm hover:bg-amber-100 transition-colors">
+            Riprova
+          </button>
+        </div>
+      )}
 
       {/* ESITO */}
       {done && (
