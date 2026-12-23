@@ -180,7 +180,15 @@ export default function BustePagaPage() {
       ? supabase.from('staff_dati_riservati').select('staff_id, first_name, last_name')
       : Promise.resolve({ data: [] });
 
-    Promise.all([pStaff, pProfili, pMesi, pVeri]).then(function (results) {
+    // Senza rete la libreria riprova da sola, anche per piu' di un minuto se
+    // il login va rinnovato: dopo 10 secondi si avvisa.
+    var pScaduta = new Promise(function (resolve) {
+      setTimeout(function () {
+        resolve([{ error: { message: 'nessuna risposta in 10 secondi' } }]);
+      }, 10000);
+    });
+
+    Promise.race([Promise.all([pStaff, pProfili, pMesi, pVeri]), pScaduta]).then(function (results) {
       // Una lettura fallita non e' un elenco vuoto: senza questi dati una
       // persona Alias sembrerebbe non abbinata, o senza nome vero.
       var fallita = results.find(function (r) { return r.error; });
