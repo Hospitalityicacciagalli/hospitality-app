@@ -159,13 +159,14 @@ var CAMPI_VERI = [
 export default function StaffForm() {
   var navigate = useNavigate();
   var params = useParams();
-  var { canEdit, isSuperAdminReale } = useAuth();
+  var { canEdit, profile, isSuperAdminReale } = useAuth();
 
   // Alias (78) e contratti (79): solo il super admin col suo login. Serve
   // solo a MOSTRARE: la protezione e' nel database.
   var superAdmin = isSuperAdminReale();
   var [riservati, setRiservati] = useState(null);
   var [riservatiCaricati, setRiservatiCaricati] = useState(false);
+  var [riservatiErrore, setRiservatiErrore] = useState(false);
   var [veri, setVeri] = useState(null);             // copia modificabile dei dati veri
   var [unilavVeri, setUnilavVeri] = useState(null); // dati veri letti dalla UniLav su una scheda Alias
   var [aliasNuovo, setAliasNuovo] = useState({ nome: "", cognome: "" });
@@ -249,11 +250,13 @@ export default function StaffForm() {
 
   useEffect(function() {
     if (!isEdit) { setContratti([]); return; }
+    // Il profilo puo' arrivare dopo: prima non si sa se e' il super admin.
+    if (!profile) return;
     if (!superAdmin) { setRiservatiCaricati(true); return; }
     loadRiservati();
     loadContratti();
     loadPaga();
-  }, [superAdmin]);
+  }, [superAdmin, !!profile]);
 
   useEffect(function() {
     if (!unilavDaApplicare || unilavApplicata) return;
@@ -275,14 +278,18 @@ export default function StaffForm() {
       });
   }
 
+  // Se la lettura fallisce non si sa se la scheda e' un Alias: la UniLav non
+  // si applica e non si salva, altrimenti il nome vero finirebbe sulla scheda.
   function loadRiservati() {
+    setRiservatiErrore(false);
     supabase
       .from("staff_dati_riservati")
       .select("*")
       .eq("staff_id", params.id)
       .maybeSingle()
       .then(function(result) {
-        var r = result.error ? null : (result.data || null);
+        if (result.error) { setRiservatiErrore(true); return; }
+        var r = result.data || null;
         setRiservati(r);
         if (r) {
           var copia = {};
@@ -1259,6 +1266,22 @@ export default function StaffForm() {
           </div>
         )}
 
+        {isEdit && riservatiErrore && (
+          <div className="bg-red-50 border border-red-300 rounded-xl p-4">
+            <p className="text-sm font-medium text-red-800 flex items-center gap-2">
+              <AlertTriangle size={16} className="flex-shrink-0" />
+              Non riesco a leggere i dati riservati di questa scheda
+            </p>
+            <p className="text-sm text-red-700 mt-1">
+              Non so se è una scheda Alias, quindi non si può salvare: il nome vero potrebbe diventare visibile a tutti.
+            </p>
+            <button onClick={loadRiservati}
+              className="mt-3 border border-red-300 text-red-700 px-3 py-1.5 rounded-lg text-sm hover:bg-red-100 transition-colors">
+              Riprova
+            </button>
+          </div>
+        )}
+
         {/* Scheda provvisoria completata con la UniLav (30/10/2026) */}
         {isEdit && unilavApplicata && (
           <div className="bg-green-50 border border-green-200 rounded-xl p-4">
@@ -1768,7 +1791,7 @@ export default function StaffForm() {
             className="flex-1 border border-gray-200 text-gray-600 py-3 rounded-xl hover:bg-gray-50 transition-colors font-medium">
             Annulla
           </button>
-          <button onClick={handleSubmit} disabled={saving}
+          <button onClick={handleSubmit} disabled={saving || (isEdit && !riservatiCaricati)}
             className="flex-1 flex items-center justify-center gap-2 bg-wine-700 text-white py-3 rounded-xl hover:bg-wine-800 transition-colors font-medium disabled:opacity-50">
             <Save size={18} />
             {saving ? "Salvataggio..." : (isEdit ? "Salva modifiche" : "Crea dipendente")}

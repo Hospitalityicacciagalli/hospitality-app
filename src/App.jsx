@@ -271,9 +271,13 @@ function AppRoutes() {
             <StaffList />
           </ProtectedRoute>
         } />
+        {/* ⚠️ Le due key non si tolgono: nuovo e modifica usano lo stesso
+            modulo, e senza key passando dall'uno all'altra il modulo
+            resta quello di prima, coi dati della UniLav al posto di
+            quelli della scheda (su un Alias: il nome vero). */}
         <Route path="/staff/nuovo" element={
           <ProtectedRoute feature="staff" requireEdit>
-            <StaffForm />
+            <StaffForm key="nuovo" />
           </ProtectedRoute>
         } />
         {/* ⚠️ Prima di /staff/:id, altrimenti "cessazione" verrebbe
@@ -296,7 +300,7 @@ function AppRoutes() {
         } />
         <Route path="/staff/:id/modifica" element={
           <ProtectedRoute feature="staff" requireEdit>
-            <StaffForm />
+            <StaffForm key="modifica" />
           </ProtectedRoute>
         } />
 
