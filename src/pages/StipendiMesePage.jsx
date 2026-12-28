@@ -13,6 +13,15 @@ import { ChevronLeft, ChevronRight, ChevronDown, Plus, Trash2, X, Banknote, Coin
 
 var MESI = ['Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno', 'Luglio', 'Agosto', 'Settembre', 'Ottobre', 'Novembre', 'Dicembre'];
 
+var NOMI_CELLE = {
+  ore: 'Ore',
+  conteggio_euro: 'Conteggio',
+  extra: 'Extra',
+  riporto_precedente: 'Mese prec.',
+  tfr: 'TFR',
+  busta_definitiva: 'Busta'
+};
+
 function fmtEuro(n) {
   if (n === null || n === undefined || n === '' || isNaN(parseFloat(n))) return '0,00';
   var num = parseFloat(n);
@@ -57,6 +66,10 @@ export default function StipendiMesePage() {
   var [letturaErrore, setLetturaErrore] = useState(null); // lettura del mese non riuscita
   var [righeErrore, setRigheErrore] = useState(null);     // creazione delle righe non riuscita
   var caricamentoRef = useRef(0);                         // numero dell'ultimo caricamento
+  // Celle non salvate: 'idRiga|campo' -> { rigaId, campo, valore, chi, errore }.
+  // Restano anche cambiando mese, finche' non si salvano o si rilegge.
+  var [nonSalvate, setNonSalvate] = useState({});
+  var tentativiRef = useRef({});                          // 'idRiga|campo' -> numero dell'ultimo salvataggio
   var [members, setMembers] = useState([]);          // anagrafica staff con profilo
   var [stipendiStorico, setStipendiStorico] = useState({});  // staff_id -> [stipendi]
   var [tariffeStorico, setTariffeStorico] = useState({});    // staff_id -> [tariffe]
@@ -407,11 +420,70 @@ export default function StipendiMesePage() {
         payload.conteggio_euro = suggestConteggio(prof2, stipendiStorico[staffId], tariffeStorico[staffId], newVal);
       }
     }
-    supabase.from('stip_mesi').update(payload).eq('id', riga.id).then(function(res) {
-      if (res.error) {
-        console.error('Errore aggiornamento riga:', res.error);
-      }
+    var profilo = getProfilo(staffId);
+    var chi = (profilo ? profilo.staff.last_name + ' ' + profilo.staff.first_name : 'Dipendente')
+      + ', ' + MESI[riga.mese - 1] + ' ' + riga.anno;
+    salvaCelle(riga.id, payload, chi);
+  }
+
+  // Salva le celle di una riga. Se non riesce, o dopo 10 secondi senza
+  // risposta, le segna come non salvate; se poi la risposta arriva, le toglie.
+  // Per ogni cella conta solo l'ultimo salvataggio: si salva a ogni tasto.
+  function salvaCelle(rigaId, payload, chi) {
+    var numeri = {};
+    Object.keys(payload).forEach(function(campo) {
+      var chiave = rigaId + '|' + campo;
+      tentativiRef.current[chiave] = (tentativiRef.current[chiave] || 0) + 1;
+      numeri[campo] = tentativiRef.current[chiave];
     });
+
+    function segna(errore) {
+      setNonSalvate(function(prev) {
+        var next = Object.assign({}, prev);
+        Object.keys(payload).forEach(function(campo) {
+          var chiave = rigaId + '|' + campo;
+          if (tentativiRef.current[chiave] !== numeri[campo]) return;
+          if (errore) {
+            next[chiave] = { rigaId: rigaId, campo: campo, valore: payload[campo], chi: chi, errore: errore };
+          } else {
+            delete next[chiave];
+          }
+        });
+        return next;
+      });
+    }
+
+    var attesa = setTimeout(function() { segna('nessuna risposta in 10 secondi'); }, 10000);
+
+    // Il select serve a contare: zero righe aggiornate non e' un errore per il database.
+    supabase.from('stip_mesi').update(payload).eq('id', rigaId).select('id').then(function(res) {
+      clearTimeout(attesa);
+      if (res.error) segna(res.error.message || 'errore sconosciuto');
+      else if (!res.data || res.data.length === 0) segna('riga non trovata nel database');
+      else segna(null);
+    });
+  }
+
+  function riprovaCelle() {
+    Object.keys(nonSalvate).forEach(function(chiave) {
+      var c = nonSalvate[chiave];
+      var payload = {};
+      payload[c.campo] = c.valore;
+      // Se nel frattempo il mese e' stato riletto, la cella torna al valore scritto
+      setRighe(function(prev) {
+        return prev.map(function(r) {
+          return r.id === c.rigaId ? Object.assign({}, r, payload) : r;
+        });
+      });
+      salvaCelle(c.rigaId, payload, c.chi);
+    });
+  }
+
+  // Rinuncia ai numeri non salvati e torna a quelli del database.
+  function rileggiCelle() {
+    Object.keys(nonSalvate).forEach(function(chiave) { tentativiRef.current[chiave] += 1; });
+    setNonSalvate({});
+    loadAll();
   }
 
   function deleteRiga(staffId) {
@@ -593,11 +665,42 @@ export default function StipendiMesePage() {
     </div>
   );
 
+  // Fisso in basso: resta in vista anche scorrendo la tabella
+  var avvisoCelle = Object.keys(nonSalvate).length > 0 && (
+    <div className="fixed bottom-4 left-4 right-4 lg:left-64 z-40 bg-red-50 border border-red-300 rounded-xl shadow-lg p-4 flex items-start gap-3">
+      <AlertCircle size={18} className="text-red-500 flex-shrink-0 mt-0.5" />
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-red-800">Questi numeri non sono stati salvati</p>
+        <ul className="text-sm text-red-700 mt-1 max-h-32 overflow-y-auto">
+          {Object.keys(nonSalvate).map(function(chiave) {
+            var c = nonSalvate[chiave];
+            return (
+              <li key={chiave}>
+                {c.chi}: {NOMI_CELLE[c.campo]} {c.valore === null ? '(vuoto)' : fmtEuro(c.valore)} ({c.errore})
+              </li>
+            );
+          })}
+        </ul>
+        <div className="mt-3 flex items-center gap-2 flex-wrap">
+          <button onClick={riprovaCelle}
+            className="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-lg text-sm font-medium transition-colors">
+            Riprova a salvare
+          </button>
+          <button onClick={rileggiCelle}
+            className="border border-red-300 text-red-700 px-3 py-1.5 rounded-lg text-sm hover:bg-red-100 transition-colors">
+            Rinuncia e rileggi il mese
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
   // Lettura non riuscita: niente tabella e niente totali, sarebbero falsi.
   if (letturaErrore) {
     return (
       <div className="p-4 sm:p-6 max-w-full">
         {intestazione}
+        {avvisoCelle}
         <div className="bg-red-50 border border-red-200 rounded-xl p-4 flex items-start gap-3">
           <AlertCircle size={18} className="text-red-500 flex-shrink-0 mt-0.5" />
           <div>
@@ -640,6 +743,8 @@ export default function StipendiMesePage() {
     <div className="p-4 sm:p-6 max-w-full">
 
       {intestazione}
+
+      {avvisoCelle}
 
       {/* Avviso: righe del mese non create */}
       {righeErrore && (
@@ -1029,6 +1134,9 @@ export default function StipendiMesePage() {
       </div>
 
       {/* Popup movimenti */}
+      {/* Spazio in fondo: l'avviso fisso non deve coprire i totali */}
+      {avvisoCelle && <div className="h-64"></div>}
+
       {movPopup && (
         <MovimentiPopup
           staffId={movPopup.staff_id}
