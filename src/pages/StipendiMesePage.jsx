@@ -1,4 +1,4 @@
-import { useState, useEffect, Fragment } from 'react';
+import { useState, useEffect, useRef, Fragment } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { caricaPeriodi, copertoTra } from '../lib/contratti';
@@ -54,6 +54,9 @@ export default function StipendiMesePage() {
   var [filtroNome, setFiltroNome] = useState('');
 
   var [loading, setLoading] = useState(true);
+  var [letturaErrore, setLetturaErrore] = useState(null); // lettura del mese non riuscita
+  var [righeErrore, setRigheErrore] = useState(null);     // creazione delle righe non riuscita
+  var caricamentoRef = useRef(0);                         // numero dell'ultimo caricamento
   var [members, setMembers] = useState([]);          // anagrafica staff con profilo
   var [stipendiStorico, setStipendiStorico] = useState({});  // staff_id -> [stipendi]
   var [tariffeStorico, setTariffeStorico] = useState({});    // staff_id -> [tariffe]
@@ -74,7 +77,13 @@ export default function StipendiMesePage() {
   }, [anno, mese]);
 
   function loadAll() {
+    // Una risposta arrivata dopo un cambio di mese si ignora.
+    caricamentoRef.current += 1;
+    var questo = caricamentoRef.current;
+
     setLoading(true);
+    setLetturaErrore(null);
+    setRigheErrore(null);
 
     // 1. Dipendenti attivi con profilo paghe
     var pMembers = supabase
@@ -125,9 +134,27 @@ export default function StipendiMesePage() {
       .eq('mese', meseScorsoMm);
 
     // 7. Periodi dei contratti (migrazione 79): decidono chi lavora nel mese
-    var pPeriodi = caricaPeriodi(null);
+    var pPeriodi = caricaPeriodi(null, true);
 
-    Promise.all([pMembers, pStip, pTar, pRighe, pMov, pRigheScorse, pMovScorso, pPeriodi]).then(function(results) {
+    // Senza rete la libreria riprova da sola, anche per piu' di un minuto se
+    // il login va rinnovato: dopo 10 secondi si avvisa.
+    var pScaduta = new Promise(function(resolve) {
+      setTimeout(function() {
+        resolve([{ error: { message: 'nessuna risposta in 10 secondi' } }]);
+      }, 10000);
+    });
+
+    Promise.race([
+      Promise.all([pMembers, pStip, pTar, pRighe, pMov, pRigheScorse, pMovScorso, pPeriodi]),
+      pScaduta
+    ]).then(function(results) {
+      if (caricamentoRef.current !== questo) return;
+
+      // Una lettura fallita non e' un elenco vuoto: da questi dati nascono le
+      // righe del mese, che verrebbero salvate con conteggio o riporto sbagliati.
+      var fallita = results.find(function(r) { return r.error; });
+      if (fallita) throw new Error(fallita.error.message);
+
       var periodi = results[7];
       // Quali dipendenti hanno gia' dati salvati su questo mese?
       // (busta, conteggio, extra, tfr, ore o movimenti) -> non vanno mai nascosti.
@@ -217,8 +244,12 @@ export default function StipendiMesePage() {
       setMeseScorsoMap(mapResto);
 
       // Genera righe automatiche per i dipendenti che non ne hanno una nel mese
-      autoGenerateRighe(membersData, results[3].data || [], mapResto, mapStip, mapTar);
+      autoGenerateRighe(membersData, results[3].data || [], mapResto, mapStip, mapTar, questo);
 
+      setLoading(false);
+    }).catch(function(err) {
+      if (caricamentoRef.current !== questo) return;
+      setLetturaErrore(err.message || 'errore sconosciuto');
       setLoading(false);
     });
   }
@@ -245,7 +276,7 @@ export default function StipendiMesePage() {
   }
 
   // Crea automaticamente righe mancanti
-  function autoGenerateRighe(membersData, righeEsistenti, mapResto, mapStip, mapTar) {
+  function autoGenerateRighe(membersData, righeEsistenti, mapResto, mapStip, mapTar, questo) {
     var existingByStaff = {};
     righeEsistenti.forEach(function(r) { existingByStaff[r.staff_id] = true; });
 
@@ -276,9 +307,12 @@ export default function StipendiMesePage() {
       .insert(nuove)
       .select()
       .then(function(res) {
-        if (!res.error && res.data) {
-          setRighe(function(prev) { return prev.concat(res.data); });
+        if (caricamentoRef.current !== questo) return;
+        if (res.error) {
+          setRigheErrore(res.error.message);
+          return;
         }
+        setRighe(function(prev) { return prev.concat(res.data || []); });
       });
   }
 
@@ -418,7 +452,11 @@ export default function StipendiMesePage() {
       .select()
       .single()
       .then(function(res) {
-        if (!res.error && res.data) {
+        if (res.error) {
+          setRigheErrore(res.error.message);
+          return;
+        }
+        if (res.data) {
           setRighe(function(prev) { return prev.concat([res.data]); });
           setShowAddDipendente(false);
         }
@@ -534,6 +572,49 @@ export default function StipendiMesePage() {
     );
   }
 
+  // Titolo + selettore mese affiancati a sinistra
+  var intestazione = (
+    <div className="flex items-center gap-4 mb-6 flex-wrap">
+      <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
+        <Calendar size={26} className="text-wine-700" />
+        Stipendi
+      </h1>
+      <div className="flex items-center gap-2 bg-white border border-gray-200 rounded-xl p-1">
+        <button onClick={mesePrec} className="p-2 hover:bg-gray-100 rounded-lg">
+          <ChevronLeft size={18} className="text-gray-600" />
+        </button>
+        <div className="px-4 text-sm font-semibold text-gray-900 min-w-[160px] text-center">
+          {MESI[mese - 1]} {anno}
+        </div>
+        <button onClick={meseProx} className="p-2 hover:bg-gray-100 rounded-lg">
+          <ChevronRight size={18} className="text-gray-600" />
+        </button>
+      </div>
+    </div>
+  );
+
+  // Lettura non riuscita: niente tabella e niente totali, sarebbero falsi.
+  if (letturaErrore) {
+    return (
+      <div className="p-4 sm:p-6 max-w-full">
+        {intestazione}
+        <div className="bg-red-50 border border-red-200 rounded-xl p-4 flex items-start gap-3">
+          <AlertCircle size={18} className="text-red-500 flex-shrink-0 mt-0.5" />
+          <div>
+            <p className="text-sm font-medium text-red-800">Non riesco a leggere i dati del mese</p>
+            <p className="text-sm text-red-700 mt-1">
+              Senza questi dati stipendi e riporti potrebbero risultare sbagliati: finché la lettura non riesce non si crea nessuna riga. ({letturaErrore})
+            </p>
+            <button onClick={loadAll}
+              className="mt-3 border border-red-300 text-red-700 px-3 py-1.5 rounded-lg text-sm hover:bg-red-100 transition-colors">
+              Riprova
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   var tot = totaliColonna();
   var aggiungibili = dipendentiAggiungibili();
 
@@ -558,24 +639,24 @@ export default function StipendiMesePage() {
   return (
     <div className="p-4 sm:p-6 max-w-full">
 
-      {/* Intestazione: titolo + selettore mese affiancati a sinistra */}
-      <div className="flex items-center gap-4 mb-6 flex-wrap">
-        <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
-          <Calendar size={26} className="text-wine-700" />
-          Stipendi
-        </h1>
-        <div className="flex items-center gap-2 bg-white border border-gray-200 rounded-xl p-1">
-          <button onClick={mesePrec} className="p-2 hover:bg-gray-100 rounded-lg">
-            <ChevronLeft size={18} className="text-gray-600" />
-          </button>
-          <div className="px-4 text-sm font-semibold text-gray-900 min-w-[160px] text-center">
-            {MESI[mese - 1]} {anno}
+      {intestazione}
+
+      {/* Avviso: righe del mese non create */}
+      {righeErrore && (
+        <div className="mb-5 bg-red-50 border border-red-200 rounded-xl p-4 flex items-start gap-3">
+          <AlertCircle size={18} className="text-red-500 flex-shrink-0 mt-0.5" />
+          <div>
+            <p className="text-sm font-medium text-red-800">Non riesco a creare le righe nuove del mese</p>
+            <p className="text-sm text-red-700 mt-1">
+              Nella tabella può mancare qualche dipendente e i totali possono essere incompleti. ({righeErrore})
+            </p>
+            <button onClick={loadAll}
+              className="mt-3 border border-red-300 text-red-700 px-3 py-1.5 rounded-lg text-sm hover:bg-red-100 transition-colors">
+              Riprova
+            </button>
           </div>
-          <button onClick={meseProx} className="p-2 hover:bg-gray-100 rounded-lg">
-            <ChevronRight size={18} className="text-gray-600" />
-          </button>
         </div>
-      </div>
+      )}
 
       {/* Riepilogo numerico */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mb-5">

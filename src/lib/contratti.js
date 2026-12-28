@@ -25,13 +25,16 @@ function giorno(v) {
 // Periodi dei contratti, per scheda: { staff_id: [{ inizio, fine }] }.
 // ids = null legge tutte le schede. Se la lettura fallisce torna {}:
 // le pagine ripiegano sulle date della scheda, come prima della 79.
-export function caricaPeriodi(ids) {
+// Con erroreBlocca = true invece la promessa fallisce: serve a chi, da
+// questi periodi, scrive righe nel database (Stipendi -> Mese).
+export function caricaPeriodi(ids, erroreBlocca) {
   return supabase
     .rpc('staff_contratti_periodi', { p_staff_ids: ids })
     .then(function (res) {
       var mappa = {};
       if (res.error) {
         console.error('staff_contratti_periodi:', res.error.message);
+        if (erroreBlocca) throw new Error(res.error.message);
         return mappa;
       }
       (res.data || []).forEach(function (r) {
