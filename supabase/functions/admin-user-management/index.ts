@@ -24,9 +24,13 @@ serve(async function(req) {
   }
 
   try {
+    // Chiave segreta nuova (sb_secret_), voce "default" dell'elenco che Supabase
+    // passa alla funzione. Se manca, createClient si ferma con un errore:
+    // non si ripiega sulla vecchia service_role, che verra' spenta.
+    var chiaviSegrete = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}')
     var supabaseAdmin = createClient(
       Deno.env.get('SUPABASE_URL'),
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+      chiaviSegrete['default']
     )
 
     // Verifica autenticazione chiamante
