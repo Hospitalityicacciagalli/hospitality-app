@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../lib/AuthContext";
+import { cessazioneInVigore } from "../lib/contratti";
 import {
   ArrowLeft, Edit, Phone, Mail, MapPin, Calendar,
   Briefcase, Clock, CheckCircle, XCircle, AlertTriangle,
@@ -536,7 +537,7 @@ export default function StaffDetail() {
             {member.contract_end_date && (
               <div className="flex justify-between">
                 <dt className="text-gray-500">
-                  {member.data_cessazione ? "Fine rapporto" : "Scadenza"}
+                  {cessazioneInVigore(member) ? "Fine rapporto" : "Scadenza"}
                 </dt>
                 <dd className={"font-medium " + (contractExpired ? "text-red-600" : contractExpiring ? "text-amber-600" : "text-gray-800")}>
                   {formatDate(member.contract_end_date)}
@@ -784,7 +785,7 @@ export default function StaffDetail() {
           <div className="bg-white rounded-xl border border-gray-300 p-5">
             <div className="flex items-center gap-2 mb-4">
               <UserX size={16} className="text-gray-600" />
-              <h2 className="font-semibold text-gray-800">Cessazione</h2>
+              <h2 className="font-semibold text-gray-800">{cessazioneInVigore(member) ? "Cessazione" : "Cessazione precedente"}</h2>
               <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full">
                 {member.cessazione_origine === "unilav" ? "da UniLav" : (member.cessazione_origine === "manuale" ? "registrata a mano" : "origine non nota")}
               </span>
@@ -825,9 +826,11 @@ export default function StaffDetail() {
               )}
             </dl>
             <div className="mt-4 pt-4 border-t border-gray-100 text-sm text-gray-500">
-              L&rsquo;ultima busta paga e&rsquo; quella di <strong>{meseAnnoDi(member.data_cessazione)}</strong>.
+              {cessazioneInVigore(member) ? "L’ultima busta paga è quella di " : "Ha un contratto nuovo dal " + formatDate(member.hire_date) + ". L’ultima busta di quel rapporto è quella di "}
+              <strong>{meseAnnoDi(member.data_cessazione)}</strong>.
             </div>
-            {canManage && (
+            {/* Non per un riassunto: correggerla chiuderebbe il contratto nuovo. */}
+            {canManage && cessazioneInVigore(member) && (
               <button
                 onClick={function() { navigate("/staff/cessazione"); }}
                 className="mt-3 text-sm text-wine-600 hover:text-wine-800 underline">

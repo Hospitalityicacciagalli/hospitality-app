@@ -138,6 +138,15 @@ function giornoPrima(iso) {
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 }
 
+// Da quando vale la paga nuova: dal primo del mese in cui comincia il
+// contratto, perche' Stipendi -> Mese usa la paga in vigore il primo del mese.
+// Se in quel mese c'e' gia' una paga registrata, vale dall'inizio del
+// contratto: altrimenti la vecchia, piu' recente, tornerebbe a vincere.
+function pagaValidaDal(inizio, dalInVigore) {
+  var primo = String(inizio).slice(0, 8) + "01";
+  return dalInVigore && String(dalInVigore).slice(0, 10) >= primo ? inizio : primo;
+}
+
 function numeroIt(v, decimali) {
   var n = Number(v);
   if (isNaN(n)) return String(v);
@@ -645,7 +654,8 @@ export default function StaffForm() {
       // Rinnovo: la scheda prende i valori del contratto nuovo.
       if (ore > 0)                  next.weekly_hours = ore;
       if (parsed.hire_date)         next.hire_date = parsed.hire_date;
-      if (parsed.contract_end_date) next.contract_end_date = parsed.contract_end_date;
+      // Indeterminato: senza «Data fine» la scadenza vecchia si svuota.
+      if (parsed.contract_end_date || tip.indexOf("indeterminato") !== -1) next.contract_end_date = parsed.contract_end_date || "";
       if (contractValue)            next.contract_type = contractValue;
       return next;
     });
@@ -933,9 +943,9 @@ export default function StaffForm() {
       var importo = parseFloat(String(pagaNuova).replace(",", "."));
       passo("Paga nuova non registrata", function() {
         if (paga.tipo === "resort") {
-          return supabase.from("stip_stipendi_storico").insert({ staff_id: targetId, importo_mensile: importo, valido_dal: form.hire_date, note: "Rinnovo del contratto" });
+          return supabase.from("stip_stipendi_storico").insert({ staff_id: targetId, importo_mensile: importo, valido_dal: pagaValidaDal(form.hire_date, paga.dal), note: "Rinnovo del contratto" });
         }
-        return supabase.from("stip_tariffe_storico").insert({ staff_id: targetId, tariffa_oraria: importo, valido_dal: form.hire_date, note: "Rinnovo del contratto" });
+        return supabase.from("stip_tariffe_storico").insert({ staff_id: targetId, tariffa_oraria: importo, valido_dal: pagaValidaDal(form.hire_date, paga.dal), note: "Rinnovo del contratto" });
       });
     }
 
@@ -943,6 +953,12 @@ export default function StaffForm() {
   }
 
   function handleSubmit() {
+    // Lo storico dei contratti rifiuterebbe queste date dopo che la scheda e'
+    // gia' salvata: ci si ferma prima. Chi non puo' cambiarle non si blocca.
+    if (!contrattoBloccato && form.hire_date && form.contract_end_date && form.contract_end_date < form.hire_date) {
+      alert("La scadenza del contratto (" + formatIsoToIt(form.contract_end_date) + ") viene prima della data di assunzione (" + formatIsoToIt(form.hire_date) + "). Correggi le date; se il contratto è a tempo indeterminato, svuota la scadenza. Non ho salvato niente.");
+      return;
+    }
     var piano = pianoContratto();
     if (piano && piano.tipo === "rinnovo") {
       var f = parseFloat(String(ferieRiporto).replace(",", "."));
@@ -1648,7 +1664,7 @@ export default function StaffForm() {
                     <p className="text-xs text-gray-500 mt-1">
                       {pagaScelta === "replico"
                         ? "La paga in vigore resta valida anche per il contratto nuovo: negli Stipendi non si scrive niente."
-                        : "La paga nuova entra negli Stipendi dal " + formatIsoToIt(form.hire_date) + "."}
+                        : "La paga nuova entra negli Stipendi dal " + formatIsoToIt(pagaValidaDal(form.hire_date, paga.dal)) + "."}
                     </p>
                   )}
                 </div>

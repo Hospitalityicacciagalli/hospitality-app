@@ -76,6 +76,17 @@ export function copertoTra(staff, periodi, dal, al) {
   });
 }
 
+// La cessazione registrata vale ancora? No se la persona e' stata riassunta:
+// scheda attiva e contratto che comincia dopo la data di cessazione. La data
+// resta sulla scheda come storia, ma non decide piu' niente.
+export function cessazioneInVigore(staff) {
+  if (!staff || !staff.data_cessazione) return false;
+  var riassunto = staff.is_active !== false
+    && !!staff.hire_date
+    && giorno(staff.hire_date) > giorno(staff.data_cessazione);
+  return !riassunto;
+}
+
 // Anno del primo contratto (per l'elenco degli anni Ferie).
 // Senza righe con un inizio: l'anno di inizio della scheda; se manca, null.
 export function primoAnnoContratto(staff, periodi) {

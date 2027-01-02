@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
+import { cessazioneInVigore } from '../lib/contratti';
 import { Users, Search, Tractor, Hotel, ChevronRight, Settings } from 'lucide-react';
 
 // Pagina elenco dipendenti del modulo Stipendi.
@@ -109,7 +110,8 @@ export default function StipendiDipendentiPage() {
   // Farlo sparire il 1 settembre significherebbe nasconderlo esattamente nel
   // momento in cui serve.
   function finePeriodo(m) {
-    var c = m.data_cessazione ? String(m.data_cessazione).slice(0, 10) : null;
+    // Riassunto dopo una cessazione: conta solo la fine del contratto nuovo.
+    var c = cessazioneInVigore(m) ? String(m.data_cessazione).slice(0, 10) : null;
     var f = m.contract_end_date ? String(m.contract_end_date).slice(0, 10) : null;
     if (c && f) return c < f ? c : f;
     return c || f;

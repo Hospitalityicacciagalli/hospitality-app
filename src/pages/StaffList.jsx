@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../lib/AuthContext";
+import { cessazioneInVigore } from "../lib/contratti";
 import { Users, Plus, Search, ChevronRight, AlertTriangle, Phone, Mail, UserCheck, UserMinus, Archive, ArchiveRestore } from "lucide-react";
 import ArchivioDipendente, { statoArchivio } from "../components/ArchivioDipendente";
 
@@ -33,7 +34,7 @@ function formatDayMonth(iso) {
 }
 
 function cessazioneFutura(m) {
-  if (!m || !m.data_cessazione) return false;
+  if (!cessazioneInVigore(m)) return false;
   var d = new Date();
   var oggi = d.getFullYear() + "-" +
     (d.getMonth() + 1 < 10 ? "0" : "") + (d.getMonth() + 1) + "-" +
@@ -198,7 +199,7 @@ export default function StaffList() {
 
   var expiringCount = staff.filter(function(s) {
     var days = daysUntilExpiry(s.contract_end_date);
-    return inForzaOggi(s) && !s.data_cessazione && days !== null && days >= 0 && days <= 60;
+    return inForzaOggi(s) && !cessazioneInVigore(s) && days !== null && days >= 0 && days <= 60;
   }).length;
 
   if (loading) {
@@ -363,7 +364,7 @@ export default function StaffList() {
         <div className="space-y-2">
           {filtered.map(function(member) {
             var days = daysUntilExpiry(member.contract_end_date);
-            var haCessazione = !!member.data_cessazione;
+            var haCessazione = cessazioneInVigore(member);
             var expiring = !haCessazione && days !== null && days >= 0 && days <= 60;
             var expired = !haCessazione && days !== null && days < 0;
 
